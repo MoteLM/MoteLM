@@ -181,6 +181,8 @@ private fun NavGraphBuilder.detailPage(route: String, content: @Composable () ->
 fun BicycleApp(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    openRoute: String? = null,
+    onRouteHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -193,6 +195,16 @@ fun BicycleApp(
 
     LaunchedEffect(Unit) {
         UiMessages.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    // 通知栏「同步任务」快捷操作：等主界面且共享存储门禁就绪后
+    // 再打开同步任务详情页。
+    LaunchedEffect(openRoute) {
+        val route = openRoute ?: return@LaunchedEffect
+        if (route == ROUTE_SYNC_TASKS && navController.currentDestination?.route != route) {
+            navController.navigate(route)
+        }
+        onRouteHandled()
     }
 
     // App startup permission handling: after the shared-storage gate, request

@@ -15,10 +15,32 @@ import dev.bicycle.app.state.ModelCatalog
 import dev.bicycle.app.state.WorkerState
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+
+/** `:llm` Binder 调用的超时策略，抽成纯逻辑便于单测。 */
+internal object LlmBridgeTimeouts {
+    const val QUERY_MS = 5_000L
+    const val STOP_MS = 10_000L
+    const val UNLOAD_MS = 15_000L
+    const val LOAD_MS = 300_000L
+    const val CALIBRATE_MS = 180_000L
+    const val WARMUP_MS = 180_000L
+    const val GENERATE_IDLE_MS = 300_000L
+    const val GENERATE_POLL_MS = 1_000L
+
+    fun idleExpired(
+        lastActivityMs: Long,
+        nowMs: Long,
+        timeoutMs: Long = GENERATE_IDLE_MS,
+    ): Boolean = nowMs - lastActivityMs >= timeoutMs
+}
 
 /**
  * App-process client of the `:llm` AIDL service, called from Rust through JNI
@@ -70,9 +92,46 @@ class LlmBridge(context: Context) {
     private var closed = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val callExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "llm-binder-call").apply { isDaemon = true }
+    }
 
     /** Backoff for rebinding after the `:llm` process died. */
     private var rebindDelayMs = REBIND_MIN_MS
+
+    /** 在同一线程池里执行同步 Binder 调用，等待超时后回收并重启 `:llm` 绑定。 */
+    private fun <T> callWithTimeout(
+        method: String,
+        timeoutMs: Long,
+        svc: ILlmService? = null,
+        block: (ILlmService) -> T,
+    ): T {
+        val target = svc ?: awaitService()
+        val future = callExecutor.submit(Callable { block(target) })
+        return try {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (err: TimeoutException) {
+            future.cancel(true)
+            onCallTimeout(method, target, timeoutMs)
+            throw IllegalStateException(":llm $method 调用超时（${timeoutMs}ms）", err)
+        } catch (err: ExecutionException) {
+            val cause = err.cause
+            if (cause is Exception) throw cause
+            throw IllegalStateException(":llm $method 调用失败", cause)
+        } catch (err: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw IllegalStateException(":llm $method 调用被中断", err)
+        }
+    }
+
+    private fun onCallTimeout(method: String, svc: ILlmService, timeoutMs: Long) {
+        AppLog.error(TAG, ":llm $method 调用超时（${timeoutMs}ms），重启推理进程绑定")
+        Thread({
+            runCatching { svc.stop() }
+        }, "llm-timeout-stop").apply { isDaemon = true }.start()
+        lost(rebind = true)
+    }
 
     // Declared before init: bind() runs during construction and needs it.
     private val connection = object : ServiceConnection {
@@ -182,6 +241,7 @@ class LlmBridge(context: Context) {
         // Wake producers blocked on backpressure and drop buffered events.
         queues.values.forEach { it.clear() }
         queues.clear()
+        callExecutor.shutdownNow()
     }
 
     private fun awaitService(): ILlmService {
@@ -232,7 +292,9 @@ class LlmBridge(context: Context) {
         // After a rebind the cache is empty but the process may still hold
         // the model: adopt it instead of paying a full reload.
         if (overrides == null &&
-            runCatching { svc.activeModel() }.getOrDefault("") == modelId
+            runCatching {
+                callWithTimeout("activeModel", LlmBridgeTimeouts.QUERY_MS, svc) { it.activeModel() }
+            }.getOrDefault("") == modelId
         ) {
             remember(modelId, nCtx)
             publishResolvedConfig(svc)
@@ -246,7 +308,9 @@ class LlmBridge(context: Context) {
                 merged.put(key, overrides.get(key))
             }
         }
-        svc.load(modelId, nCtx, merged.toString())
+        callWithTimeout("load", LlmBridgeTimeouts.LOAD_MS, svc) {
+            it.load(modelId, nCtx, merged.toString())
+        }
         publishResolvedConfig(svc)
         if (nCtx > 0) EnginePrefs(app).lastNCtx = nCtx
         remember(modelId, nCtx)
@@ -254,7 +318,9 @@ class LlmBridge(context: Context) {
 
     /** Mirrors the engine's resolved parameters into the UI state. */
     private fun publishResolvedConfig(svc: ILlmService) {
-        val json = runCatching { svc.resolvedConfig() }.getOrDefault("")
+        val json = runCatching {
+            callWithTimeout("resolvedConfig", LlmBridgeTimeouts.QUERY_MS, svc) { it.resolvedConfig() }
+        }.getOrDefault("")
         WorkerState.publishEngineConfig(json)
     }
 
@@ -318,15 +384,18 @@ class LlmBridge(context: Context) {
     }
 
     fun warmup() {
-        awaitService().warmup()
+        callWithTimeout("warmup", LlmBridgeTimeouts.WARMUP_MS) { it.warmup() }
     }
 
     /** Measures CPU thread throughput on the resident model. */
-    fun calibrate(): String = awaitService().calibrate()
+    fun calibrate(): String =
+        callWithTimeout("calibrate", LlmBridgeTimeouts.CALIBRATE_MS) { it.calibrate() }
 
     /** Current resolved inference parameters JSON of the resident model. */
     fun currentEngineConfig(): String =
-        runCatching { awaitService().resolvedConfig() }.getOrDefault("")
+        runCatching {
+            callWithTimeout("resolvedConfig", LlmBridgeTimeouts.QUERY_MS) { it.resolvedConfig() }
+        }.getOrDefault("")
 
     fun unload() {
         synchronized(this) {
@@ -334,12 +403,16 @@ class LlmBridge(context: Context) {
             desiredModel = null
             desiredNCtx = 0
         }
-        runCatching { awaitService().unload() }
+        runCatching {
+            callWithTimeout("unload", LlmBridgeTimeouts.UNLOAD_MS) { it.unload() }
+        }
         WorkerState.publishEngineConfig("")
         forgetLoaded()
     }
 
-    fun activeModel(): String = runCatching { awaitService().activeModel() }.getOrDefault("")
+    fun activeModel(): String = runCatching {
+        callWithTimeout("activeModel", LlmBridgeTimeouts.QUERY_MS) { it.activeModel() }
+    }.getOrDefault("")
 
     /**
      * A task can arrive after the `:llm` process was killed or the model was
@@ -349,7 +422,10 @@ class LlmBridge(context: Context) {
     private fun ensureModelLoaded(svc: ILlmService, request: JSONObject?) {
         val model = request?.optString("model_id").orEmpty()
         if (model.isEmpty()) return
-        if (runCatching { svc.activeModel() }.getOrDefault("") == model) {
+        val active = runCatching {
+            callWithTimeout("activeModel", LlmBridgeTimeouts.QUERY_MS, svc) { it.activeModel() }
+        }.getOrDefault("")
+        if (active == model) {
             synchronized(this) {
                 if (loadedModel != model) {
                     loadedModel = model
@@ -362,7 +438,9 @@ class LlmBridge(context: Context) {
             if (desiredModel == model) desiredNCtx else 0
         }.takeIf { it > 0 } ?: EnginePrefs(app).lastNCtx
         AppLog.warn(TAG, "模型不在内存，任务到达时自动加载：$model")
-        svc.load(model, nCtx, EnginePrefs(app).optionsJson(model))
+        callWithTimeout("load", LlmBridgeTimeouts.LOAD_MS, svc) {
+            it.load(model, nCtx, EnginePrefs(app).optionsJson(model))
+        }
         publishResolvedConfig(svc)
         if (nCtx > 0) EnginePrefs(app).lastNCtx = nCtx
         remember(model, nCtx)
@@ -385,6 +463,7 @@ class LlmBridge(context: Context) {
         Thread({
             var streamedTokens = 0
             var lastUiReportAt = 0L
+            val lastActivity = AtomicLong(SystemClock.elapsedRealtime())
             // Deliver with backpressure, but stop as soon as release() drops
             // the queue so the thread cannot block forever.
             fun emit(text: String) {
@@ -397,36 +476,69 @@ class LlmBridge(context: Context) {
                 // since the request was queued.
                 val svc = awaitService()
                 ensureModelLoaded(svc, request)
-                val result = svc.generate(
-                    requestJson,
-                    object : ILlmCallback.Stub() {
-                        override fun onToken(text: String, tokenId: Int) {
-                            streamedTokens += 1
-                            val now = SystemClock.elapsedRealtime()
-                            if (streamedTokens == 1 || now - lastUiReportAt >= 120L) {
-                                lastUiReportAt = now
-                                WorkerState.publishGenerationProgress(streamedTokens)
-                            }
-                            emit(
-                                JSONObject()
-                                    .put("type", "token")
-                                    .put("text", text)
-                                    .put("token_id", tokenId)
-                                    .toString(),
-                            )
+                lastActivity.set(SystemClock.elapsedRealtime())
+                val callback = object : ILlmCallback.Stub() {
+                    override fun onToken(text: String, tokenId: Int) {
+                        lastActivity.set(SystemClock.elapsedRealtime())
+                        streamedTokens += 1
+                        val now = SystemClock.elapsedRealtime()
+                        if (streamedTokens == 1 || now - lastUiReportAt >= 120L) {
+                            lastUiReportAt = now
+                            WorkerState.publishGenerationProgress(streamedTokens)
                         }
+                        emit(
+                            JSONObject()
+                                .put("type", "token")
+                                .put("text", text)
+                                .put("token_id", tokenId)
+                                .toString(),
+                        )
+                    }
 
-                        override fun onStart(promptTokens: Int, reusedTokens: Int) {
-                            emit(
-                                JSONObject()
-                                    .put("type", "started")
-                                    .put("prompt_tokens", promptTokens)
-                                    .put("reused_tokens", reusedTokens)
-                                    .toString(),
+                    override fun onStart(promptTokens: Int, reusedTokens: Int) {
+                        lastActivity.set(SystemClock.elapsedRealtime())
+                        emit(
+                            JSONObject()
+                                .put("type", "started")
+                                .put("prompt_tokens", promptTokens)
+                                .put("reused_tokens", reusedTokens)
+                                .toString(),
+                        )
+                    }
+                }
+                val result = run {
+                    val future = callExecutor.submit(Callable { svc.generate(requestJson, callback) })
+                    while (true) {
+                        try {
+                            return@run future.get(
+                                LlmBridgeTimeouts.GENERATE_POLL_MS,
+                                TimeUnit.MILLISECONDS,
                             )
+                        } catch (_: TimeoutException) {
+                            if (LlmBridgeTimeouts.idleExpired(
+                                    lastActivity.get(),
+                                    SystemClock.elapsedRealtime(),
+                                )
+                            ) {
+                                future.cancel(true)
+                                onCallTimeout("generate", svc, LlmBridgeTimeouts.GENERATE_IDLE_MS)
+                                throw IllegalStateException(
+                                    ":llm generate 生成超时（${LlmBridgeTimeouts.GENERATE_IDLE_MS / 1000}s 无输出），已重启推理进程",
+                                )
+                            }
+                        } catch (err: ExecutionException) {
+                            val cause = err.cause
+                            if (cause is Exception) throw cause
+                            throw IllegalStateException(":llm generate 调用失败", cause)
+                        } catch (err: InterruptedException) {
+                            future.cancel(true)
+                            Thread.currentThread().interrupt()
+                            throw IllegalStateException(":llm generate 调用被中断", err)
                         }
-                    },
-                )
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    ""
+                }
                 logFinished(model, result, SystemClock.elapsedRealtime() - startedAt)
                 emit(result)
             } catch (err: Exception) {
@@ -509,7 +621,9 @@ class LlmBridge(context: Context) {
         // a newer generation now, so leave it alone.
         if (activeHandle.get() != handle) return
         AppLog.info(TAG, "停止生成")
-        runCatching { awaitService().stop() }
+        runCatching {
+            callWithTimeout("stop", LlmBridgeTimeouts.STOP_MS) { it.stop() }
+        }
     }
 
     fun release(handle: Long) {

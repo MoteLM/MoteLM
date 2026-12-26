@@ -66,7 +66,12 @@ class WorkerService : Service() {
         const val ACTION_RESTART = "dev.bicycle.app.action.RESTART"
         const val ACTION_CALIBRATE = "dev.bicycle.app.action.CALIBRATE"
         const val ACTION_SWITCH_MODEL = "dev.bicycle.app.action.SWITCH_MODEL"
+        const val ACTION_PAUSE_SYNC = "dev.bicycle.app.action.PAUSE_SYNC"
+        const val EXTRA_OPEN_ROUTE = "dev.bicycle.app.extra.OPEN_ROUTE"
         private const val EXTRA_MODEL_ID = "dev.bicycle.app.extra.MODEL_ID"
+
+        /** 通知栏动作打开的目标路由键（与 BicycleApp 详情路由一致）。 */
+        const val ROUTE_SYNC_TASKS = "sync-tasks"
 
         @Volatile
         var running: Boolean = false
@@ -76,7 +81,7 @@ class WorkerService : Service() {
         @Volatile
         private var handle = 0L
 
-        /** Shared storage must be granted and public dir ready before any service work. */
+        /** 服务启动/切换/同步前必须已授权共享存储且公共目录就绪。 */
         private fun storageReady(context: Context): Boolean =
             ModelStorage.hasPublicAccess(context) && ModelStorage.isReady(context)
 
@@ -287,7 +292,13 @@ class WorkerService : Service() {
     private var tickerThread: HandlerThread? = null
     private var tickerHandler: Handler? = null
     /** Last notification content, so identical refreshes are skipped. */
-    private data class NotificationState(val text: String, val progress: Int?, val reconnect: Boolean)
+    private data class NotificationState(
+        val text: String,
+        val progress: Int?,
+        val reconnect: Boolean,
+        val pauseSync: Boolean = false,
+        val showTasks: Boolean = false,
+    )
 
     private var lastNotification: NotificationState? = null
 
@@ -298,8 +309,17 @@ class WorkerService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val discoverCheck = Runnable { maybeDiscover() }
 
+    /** 后台准备存储/同步队列，避免在 Service 主线程扫描模型目录。 */
+    private val prepareExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "bicycle-start-prepare")
+    }
+    private var startSequence = 0
+    private var workerStarting = false
+    private val startWaiters = mutableListOf<(Boolean) -> Unit>()
+
     override fun onCreate() {
         super.onCreate()
+        AppLog.attach(this)
         store = PairingStore(this)
         createChannel()
         registerNetworkCallback()
@@ -319,35 +339,57 @@ class WorkerService : Service() {
                 promoteToForeground("正在重新连接…")
                 // Keep the model resident across the reconnect.
                 teardownWorker(keepModel = true)
-                if (!startWorker()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                scheduleDiscoverCheck(1_000)
+                launchWorker(
+                    onStarted = { scheduleDiscoverCheck(1_000) },
+                    onFailed = { stopSelf() },
+                )
                 return START_STICKY
             }
 
             ACTION_CALIBRATE -> {
+                if (!running) {
+                    WorkerState.publishCalibration(error = "推理服务未运行")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 calibrateThreads()
-                return START_NOT_STICKY
+                return START_STICKY
+            }
+
+            ACTION_PAUSE_SYNC -> {
+                if (!running) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                pauseActiveSync()
+                return START_STICKY
             }
 
             ACTION_SWITCH_MODEL -> {
                 val modelId = intent.getStringExtra(EXTRA_MODEL_ID).orEmpty()
                 if (modelId.isEmpty()) {
                     UiMessages.show("模型 ID 为空，无法切换")
-                    return START_NOT_STICKY
+                    if (!running) stopSelf()
+                    return if (running) START_STICKY else START_NOT_STICKY
                 }
                 promoteToForeground("正在切换模型：$modelId…")
                 WorkerState.publishSwitching(modelId)
-                if (handle == 0L && !startWorker()) {
-                    WorkerState.publishSwitching("")
-                    UiMessages.show("推理服务启动失败，无法切换模型")
-                    stopSelf()
-                    return START_NOT_STICKY
+                if (handle == 0L) {
+                    launchWorker(
+                        onStarted = {
+                            scheduleDiscoverCheck(1_000)
+                            switchModelInternal(modelId)
+                        },
+                        onFailed = {
+                            WorkerState.publishSwitching("")
+                            UiMessages.show("推理服务启动失败，无法切换模型")
+                            stopSelf()
+                        },
+                    )
+                } else {
+                    scheduleDiscoverCheck(1_000)
+                    switchModelInternal(modelId)
                 }
-                scheduleDiscoverCheck(1_000)
-                switchModelInternal(modelId)
                 return START_STICKY
             }
 
@@ -359,11 +401,14 @@ class WorkerService : Service() {
                     if (handle == 0L) "正在连接路由端…" else "推理服务运行中",
                     fromBoot,
                 )
-                if (handle == 0L && !startWorker()) {
-                    stopSelf()
-                    return START_NOT_STICKY
+                if (handle == 0L) {
+                    launchWorker(
+                        onStarted = { scheduleDiscoverCheck(1_000) },
+                        onFailed = { stopSelf() },
+                    )
+                } else {
+                    scheduleDiscoverCheck(1_000)
                 }
-                scheduleDiscoverCheck(1_000)
                 return START_STICKY
             }
         }
@@ -459,31 +504,104 @@ class WorkerService : Service() {
         }, "model-switch").start()
     }
 
-    /** Starts the worker session; returns false when it cannot start. */
-    private fun startWorker(): Boolean {
+    /** 响应通知栏「暂停同步」动作。 */
+    private fun pauseActiveSync() {
+        val statusSync = WorkerState.status.value.sync?.takeIf { it.modelId.isNotEmpty() }
+        val modelId = statusSync?.modelId
+            ?: SyncTasks.tasks.value.firstOrNull { it.active }?.modelId
+            ?: return
+        when (SyncTasks.find(modelId)?.state) {
+            SyncTaskState.Downloading, SyncTaskState.Verifying -> pauseSync(this, modelId)
+            SyncTaskState.Queued, SyncTaskState.WaitingPc -> SyncTasks.markPaused(this, modelId)
+            null -> {
+                // 状态帧先到、SyncTasks 尚未登记：取消原生下载并补建暂停记录。
+                val cancelled = cancelActiveSync()
+                if (cancelled.isNotEmpty()) {
+                    SyncTasks.pauseActive(
+                        context = this,
+                        sync = statusSync ?: SyncStatus(modelId, 0, 0, "downloading", "", ""),
+                    )
+                } else {
+                    AppLog.warn(TAG, "无法暂停同步（原生会话未响应）：$modelId")
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    /** 启动前快速校验，不触碰磁盘；存储与队列准备放到后台线程。 */
+    private fun preflightWorkerError(): String? {
         if (!NativeWorker.available()) {
-            updateNotification("Rust 库未加载（只构建了 Kotlin）")
-            return false
+            return "Rust 库未加载（只构建了 Kotlin）"
         }
         // Without a credential the worker may still ask the router to pair it
         // (the router console confirms the device).
         val pairRequest = !store.paired && store.pairRequest && store.endpoint.isNotEmpty()
         if (!store.paired && !pairRequest) {
-            updateNotification("未配对：请先在应用里填写路由地址和配对信息")
-            return false
+            return "未配对：请先在应用里填写路由地址和配对信息"
         }
+        return null
+    }
 
-        // Shared storage is mandatory: never let a session start on the old
-        // app-private dir, otherwise the UI catalog and Rust store split.
-        // allowCopy=false keeps a large cross-volume migration off this main
-        // thread; the onboarding gate already copied legacy models there.
-        val storage = ModelStorage.prepare(this, allowCopy = false)
-        if (!storage.ready) {
-            val message = storage.error.ifEmpty { "共享存储未就绪，请先在应用内完成授权" }
-            AppLog.warn(TAG, message)
-            updateNotification(message)
-            return false
+    /** 中止尚未完成的异步启动准备，忽略过期的后台结果。 */
+    private fun cancelPendingStart() {
+        startSequence++
+        workerStarting = false
+        startWaiters.clear()
+    }
+
+    private fun finishStartAttempt(ok: Boolean) {
+        workerStarting = false
+        val waiters = startWaiters.toList()
+        startWaiters.clear()
+        waiters.forEach { it(ok) }
+    }
+
+    /**
+     * 在后台线程准备同步队列与共享存储，完成后回到主线程创建原生会话。
+     * 多次启动请求会合并等待同一轮准备结果，取消/销毁后过期结果会被丢弃。
+     */
+    private fun launchWorker(
+        onStarted: (() -> Unit)? = null,
+        onFailed: (() -> Unit)? = null,
+    ) {
+        val error = preflightWorkerError()
+        if (error != null) {
+            AppLog.warn(TAG, error)
+            updateNotification(error)
+            onFailed?.invoke()
+            return
         }
+        if (handle != 0L) {
+            onStarted?.invoke()
+            return
+        }
+        startWaiters.add { ok ->
+            if (ok) onStarted?.invoke() else onFailed?.invoke()
+        }
+        if (workerStarting) return
+        workerStarting = true
+        val sequence = ++startSequence
+        prepareExecutor.execute {
+            SyncTasks.ensureLoaded(this)
+            val storage = ModelStorage.prepare(this, allowCopy = false)
+            mainHandler.post {
+                if (sequence != startSequence || !workerStarting) return@post
+                if (!storage.ready) {
+                    val message = storage.error.ifEmpty { "共享存储未就绪，请先在应用内完成授权" }
+                    AppLog.warn(TAG, message)
+                    updateNotification(message)
+                    finishStartAttempt(false)
+                    return@post
+                }
+                finishStartAttempt(startWorkerSession(storage))
+            }
+        }
+    }
+
+    /** 在存储已准备就绪后创建原生会话；仅从主线程调用。 */
+    private fun startWorkerSession(storage: ModelStorage.Preparation): Boolean {
+        val pairRequest = !store.paired && store.pairRequest && store.endpoint.isNotEmpty()
         val modelDir = storage.dir
         val token = store.deviceToken
         // Registration uplink: identity and limits are collected from the
@@ -554,6 +672,7 @@ class WorkerService : Service() {
      * right after does not fail with `model_not_present`.
      */
     private fun teardownWorker(keepModel: Boolean = false) {
+        cancelPendingStart()
         stopTicker()
         running = false
         val hadSession = handle != 0L
@@ -709,7 +828,7 @@ class WorkerService : Service() {
             // The router moved, not the model: keep it loaded.
             teardownWorker(keepModel = true)
         }
-        if (!startWorker()) stopSelf()
+        launchWorker(onFailed = { stopSelf() })
     }
 
     override fun onDestroy() {
@@ -717,6 +836,7 @@ class WorkerService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         stopDiscovery()
         teardownWorker()
+        prepareExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -802,6 +922,10 @@ class WorkerService : Service() {
      * because `activeModel` crosses Binder.
      */
     private fun refreshNotification() {
+        // Rust 会话首次配对成功后会把明文令牌写入私有文件；这里及时迁移进 Keystore 加密存储。
+        if (store.importTokenFileIfPresent()) {
+            AppLog.info(TAG, "设备令牌已加密保存")
+        }
         val status = sessionStatus()
         // Connected: no need to keep browsing for the router.
         if (status?.online == true && discovery != null) mainHandler.post { stopDiscovery() }
@@ -847,7 +971,15 @@ class WorkerService : Service() {
                 if (queued > 0) "运行中 · 同步队列 $queued 个模型" else "运行中 · 等待模型加载"
             else -> "运行中 · $model"
         }
-        updateNotification(text, sync?.takeIf { it.phase == "downloading" }?.percent, reconnect = handle != 0L && status?.online != true)
+        val pauseSync = sync?.phase == "downloading" || sync?.phase == "verifying"
+        val showTasks = sync != null || SyncTasks.tasks.value.any { it.state != SyncTaskState.Done }
+        updateNotification(
+            text = text,
+            progress = sync?.takeIf { it.phase == "downloading" }?.percent,
+            reconnect = handle != 0L && status?.online != true,
+            pauseSync = pauseSync,
+            showTasks = showTasks,
+        )
     }
 
     // Last values logged, so the log only records transitions.
@@ -1066,6 +1198,8 @@ class WorkerService : Service() {
         text: String,
         progress: Int? = null,
         reconnect: Boolean = false,
+        pauseSync: Boolean = false,
+        showTasks: Boolean = false,
     ): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -1091,6 +1225,25 @@ class WorkerService : Service() {
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentIntent(open)
             .setOngoing(true)
+        if (showTasks) {
+            val tasks = PendingIntent.getActivity(
+                this,
+                4,
+                Intent(this, MainActivity::class.java)
+                    .putExtra(EXTRA_OPEN_ROUTE, ROUTE_SYNC_TASKS),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(Notification.Action.Builder(null, "同步任务", tasks).build())
+        }
+        if (pauseSync) {
+            val pause = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, WorkerService::class.java).setAction(ACTION_PAUSE_SYNC),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null, "暂停同步", pause).build())
+        }
         // While the router is unreachable, offer a manual retry next to stop.
         if (reconnect) {
             builder.addAction(Notification.Action.Builder(null, "重连", restart).build())
@@ -1103,11 +1256,20 @@ class WorkerService : Service() {
     }
 
     @Synchronized
-    private fun updateNotification(text: String, progress: Int? = null, reconnect: Boolean = false) {
-        val state = NotificationState(text, progress, reconnect)
+    private fun updateNotification(
+        text: String,
+        progress: Int? = null,
+        reconnect: Boolean = false,
+        pauseSync: Boolean = false,
+        showTasks: Boolean = false,
+    ) {
+        val state = NotificationState(text, progress, reconnect, pauseSync, showTasks)
         if (state == lastNotification) return
         lastNotification = state
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text, progress, reconnect))
+        manager.notify(
+            NOTIFICATION_ID,
+            buildNotification(text, progress, reconnect, pauseSync, showTasks),
+        )
     }
 }

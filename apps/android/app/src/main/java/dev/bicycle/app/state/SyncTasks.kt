@@ -165,6 +165,54 @@ object SyncTasks {
         }
     }
 
+    /** 标记任务暂停；即使该同步是路由端刚发起、尚未被 ticker 登记也会补建暂停记录。 */
+    fun pauseActive(context: Context, sync: SyncStatus) {
+        ensureLoaded(context)
+        val now = System.currentTimeMillis()
+        update(context, forcePersist = true) { list ->
+            pauseActiveList(list, sync, now)
+        }
+    }
+
+    internal fun pauseActiveList(
+        list: List<SyncTask>,
+        sync: SyncStatus,
+        now: Long,
+    ): List<SyncTask> {
+        if (sync.modelId.isEmpty()) return list
+        val index = list.indexOfFirst { it.modelId == sync.modelId }
+        if (index < 0) {
+            return list + SyncTask(
+                modelId = sync.modelId,
+                displayName = profileOf(sync.modelId).displayName,
+                state = SyncTaskState.Paused,
+                receivedBytes = sync.receivedBytes,
+                totalBytes = sync.totalBytes,
+                url = sync.url,
+                userPaused = true,
+                requestedAt = now,
+                lastProgressAt = now,
+                updatedAt = now,
+            )
+        }
+        return list.map { task ->
+            if (task.modelId == sync.modelId) {
+                task.copy(
+                    state = SyncTaskState.Paused,
+                    receivedBytes = maxOf(task.receivedBytes, sync.receivedBytes),
+                    totalBytes = if (sync.totalBytes > 0) sync.totalBytes else task.totalBytes,
+                    url = sync.url.ifEmpty { task.url },
+                    speedBps = 0.0,
+                    userPaused = true,
+                    error = "",
+                    updatedAt = now,
+                )
+            } else {
+                task
+            }
+        }
+    }
+
     /** Re-queues a paused/failed task. */
     fun markQueued(context: Context, modelId: String) {
         update(context, forcePersist = true) { list ->

@@ -1,6 +1,7 @@
 package dev.bicycle.app.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
@@ -42,8 +44,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,12 +63,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.bicycle.app.ModelStorage
 import dev.bicycle.app.core.AppConfig
+import dev.bicycle.app.pairing.PairingController
+import dev.bicycle.app.pairing.PairingStore
+import dev.bicycle.app.permissions.PermissionPrefs
 import dev.bicycle.app.ui.components.BicycleAppBadge
 import dev.bicycle.app.ui.components.LeadingIcon
 import dev.bicycle.app.ui.components.SectionCard
 import dev.bicycle.app.ui.components.SectionHeader
 import dev.bicycle.app.ui.components.StatusChip
 import dev.bicycle.app.ui.components.Tone
+import dev.bicycle.app.ui.scan.QrScannerActivity
 import dev.bicycle.app.ui.theme.BicycleThemeTokens
 import dev.bicycle.app.ui.theme.MonoFontFamily
 
@@ -100,13 +108,40 @@ fun OnboardingScreen(
             ?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
     val storagePath = remember(epoch) { AppConfig.publicDir(context).absolutePath }
+    val permissionPrefs = remember { PermissionPrefs(context) }
+    LaunchedEffect(notificationGranted) {
+        if (notificationGranted) permissionPrefs.recordNotificationResult(true)
+    }
+    val notificationNeedsSettings = remember(epoch, notificationGranted) {
+        !notificationGranted && permissionPrefs.notificationDenied
+    }
 
     val legacyStorageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { epoch++ }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { epoch++ }
+    ) { granted ->
+        permissionPrefs.recordNotificationResult(granted)
+        epoch++
+    }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val scanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val qr = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR)
+            ?: return@rememberLauncherForActivityResult
+        val store = PairingStore(context)
+        store.pairingViaDiscovery = false
+        val error = PairingController(context).connectScanned(qr, store.clientName, null)
+        if (error != null) {
+            scanError = error
+        } else {
+            scanError = null
+            onComplete()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -222,14 +257,19 @@ fun OnboardingScreen(
                     title = "常驻状态栏通知",
                     granted = notificationGranted,
                     grantedLabel = "已开启",
-                    actionLabel = "开启通知",
-                    detail = if (notificationGranted) {
-                        "用于显示模型同步进度、推理状态和快捷停止/重连按钮。"
-                    } else {
-                        "Android 13+ 需要通知权限，前台推理服务、模型下载进度与快捷操作才会显示在状态栏。"
+                    actionLabel = if (notificationNeedsSettings) "打开系统通知设置" else "开启通知",
+                    detail = when {
+                        notificationGranted ->
+                            "用于显示模型同步进度、推理状态和快捷停止/重连按钮。"
+                        notificationNeedsSettings ->
+                            "通知权限已被拒绝，系统不会再弹出授权框；请打开系统通知设置手动允许 Bicycle Worker 的通知，或稍后在「设置 → 保活与权限」中开启。"
+                        else ->
+                            "Android 13+ 需要通知权限，前台推理服务、模型下载进度与快捷操作才会显示在状态栏。"
                     },
                     onAction = {
-                        if (Build.VERSION.SDK_INT >= 33) {
+                        if (notificationNeedsSettings) {
+                            openNotificationSettings(context)
+                        } else if (Build.VERSION.SDK_INT >= 33) {
                             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             openNotificationSettings(context)
@@ -253,10 +293,36 @@ fun OnboardingScreen(
 
             SectionCard(title = "接下来", icon = Icons.Filled.PlayArrow) {
                 Text(
-                    "完成存储授权后，即可进入首页扫码或通过局域网发现与 PC 路由器配对；已下载到旧私有目录的模型会自动迁移到公共目录，无需重新下载。",
+                    "完成存储授权后，可以直接扫码配对 PC 路由器，或先进入首页再通过扫码 / 局域网发现完成配对；已下载到旧私有目录的模型会自动迁移到公共目录，无需重新下载。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (storageGranted && !alreadyCompleted) {
+                    FilledTonalButton(
+                        onClick = {
+                            scanError = null
+                            scanLauncher.launch(Intent(context, QrScannerActivity::class.java))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("立即扫码配对 PC 路由器", style = MaterialTheme.typography.labelLarge)
+                    }
+                    scanError?.let { message ->
+                        Text(
+                            "配对失败：$message",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(2.dp))
@@ -382,7 +448,7 @@ private fun ProgressCard(
         GuideStep(
             number = "3",
             title = "配对 PC 路由器",
-            detail = "进入首页后扫码或局域网发现",
+            detail = if (storageGranted) "可在本页直接扫码或进入首页配对" else "完成存储授权后扫码配对",
             done = false,
             required = false,
         )

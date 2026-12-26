@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import dev.bicycle.app.ModelStorage
 import dev.bicycle.app.core.AppConfig
 import dev.bicycle.app.pairing.PairingStore
 import dev.bicycle.app.permissions.PermissionActions
+import dev.bicycle.app.permissions.PermissionPrefs
 import dev.bicycle.app.ui.components.SectionCard
 import dev.bicycle.app.ui.components.SettingsRow
 import dev.bicycle.app.ui.components.StatusChip
@@ -67,6 +69,13 @@ fun PermissionsScreen(modifier: Modifier = Modifier) {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
     }
+    val permissionPrefs = remember { PermissionPrefs(context) }
+    LaunchedEffect(notificationGranted) {
+        if (notificationGranted) permissionPrefs.recordNotificationResult(true)
+    }
+    val notificationNeedsSettings = remember(epoch, notificationGranted) {
+        !notificationGranted && permissionPrefs.notificationDenied
+    }
     val batteryUnrestricted = remember(epoch) {
         val power = context.getSystemService(PowerManager::class.java)
         power?.isIgnoringBatteryOptimizations(context.packageName) == true
@@ -78,7 +87,10 @@ fun PermissionsScreen(modifier: Modifier = Modifier) {
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { epoch++ }
+    ) { granted ->
+        permissionPrefs.recordNotificationResult(granted)
+        epoch++
+    }
     val storageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { epoch++ }
@@ -141,15 +153,19 @@ fun PermissionsScreen(modifier: Modifier = Modifier) {
             PermissionRow(
                 icon = Icons.Filled.Notifications,
                 title = "常驻状态栏通知",
-                detail = if (notificationGranted) {
-                    "前台服务状态、同步进度及快捷停止/重连按钮显示在通知栏"
-                } else {
-                    "Android 13+ 前台常驻服务必须开启通知权限"
+                detail = when {
+                    notificationGranted ->
+                        "前台服务状态、同步进度及快捷停止/重连按钮显示在通知栏"
+                    notificationNeedsSettings ->
+                        "通知权限已被拒绝，请前往系统通知设置手动允许 Bicycle Worker 通知"
+                    else -> "Android 13+ 前台常驻服务必须开启通知权限"
                 },
                 granted = notificationGranted,
-                action = "开启",
+                action = if (notificationNeedsSettings) "去设置" else "开启",
                 onAction = {
-                    if (Build.VERSION.SDK_INT >= 33) {
+                    if (notificationNeedsSettings) {
+                        openNotificationSettings(context)
+                    } else if (Build.VERSION.SDK_INT >= 33) {
                         notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
                         openNotificationSettings(context)

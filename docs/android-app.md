@@ -36,10 +36,28 @@
 权限处理统一在 `permissions/`：
 
 - `PermissionRequestHost` 挂载在根节点，负责所有系统权限弹窗/设置页的 ActivityResult；
+- `PermissionPrefs` 记录通知权限已被拒绝，引导页/权限页按钮切换为打开系统通知设置；动作编排跳过无效重复请求并提示手动开启；
 - 模型下载（`PermissionActions.requestModelSync`）先申请共享存储权限，授权成功后自动开始入队与同步；
 - 服务启动/重启/切换模型/继续同步（`startService` / `restartService` / `switchModel` / `resumeSync`）
   统一经过权限检查：共享存储必需，通知权限推荐（拒绝通知不阻塞服务启动）；
 - App 启动进入主界面时 `PermissionActions.onAppStarted` 会先补齐缺失权限再自动重连服务。
+- 引导页完成共享存储授权后提供「立即扫码配对 PC 路由器」快捷入口，配对成功直接进入应用并启动服务。
+- 前台通知在同步中提供「暂停同步」动作，有同步任务时提供「同步任务」快捷键直达同步任务详情页。
+
+存储卷与状态对账：
+
+- 首次解析共享存储根时记录所选卷；可移动 SD 卡后来被移除时准备阶段会明确报错，
+  错误页提供「改用手机内置存储」恢复入口，不会静默切换目录造成模型状态看起来丢失；
+- 存储页支持主动切换存储卷：确认后停止推理服务，把当前卷模型与 state.json 迁移到目标卷并重新加载；
+  空间不足或迁移失败时保持原卷不变；
+- 每次准备阶段都会对 `state.json` 与磁盘做对账，清理失效 `present`/`syncing` 记录，
+  并从带 `.verified` 标记的孤儿模型目录恢复记录。
+
+开发计划与真机冒烟：
+
+- 计划与优先级：[android-development-plan.md](android-development-plan.md)
+- 真机冒烟清单：[android-smoke-test.md](android-smoke-test.md)
+- 基础启动脚本：`apps/android/scripts/smoke.ps1`
 
 底部菜单（Material 3 `NavigationBar`）五个入口：
 
@@ -92,7 +110,7 @@ Compose 页面 ── collectAsStateWithLifecycle() ── 自动重组
 | 对象 | 职责 |
 |---|---|
 | `state/WorkerState` | 进程级状态快照：服务/会话/在线/:llm/模型/同步/配对/电量/温度 |
-| `state/AppLog` | 最近 200 条 Kotlin 侧事件（服务生命周期、连接与同步迁移、配对） |
+| `state/AppLog` | 最近 500 条 Kotlin 侧事件并持久化到应用私有偏好（重启保留、排除备份），Rust 日志同时镜像到 logcat |
 | `state/ModelCatalog` | 只读解析 `models/state.json`（Rust `worker-core::store` 写出的同一份文件）；`DeleteModelResult` 解析删除结果并映射中文提示 |
 | `state/RepoCatalog` | 仓库页数据：解析路由端 `GET /models` JSON（`{"models":[…]}` 或数组）、按端口推导 HTTP 地址、合并 gRPC `RepoModels` 与会话安装状态、离线缓存 |
 | `state/SyncTasks` | 模型同步队列与历史（持久化到 SharedPreferences）：排队 / 下载 / 校验 / 暂停 / 完成 / 失败，实时速率与 ETA，服务重启后继续 |

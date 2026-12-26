@@ -22,15 +22,62 @@ class PairingStore(context: Context) {
 
     /** Short-lived secret from the QR code, exchanged for a device token. */
     var pairingSecret: String
-        get() = prefs.getString(KEY_SECRET, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_SECRET, value).apply()
+        get() = readSecret(KEY_SECRET)
+        set(value) = writeSecret(KEY_SECRET, value)
 
     /** Long-lived token issued by the router after the first Hello. */
     var deviceToken: String
-        get() = prefs.getString(KEY_TOKEN, null)
-            ?: tokenFile.takeIf { it.isFile }?.readText()?.trim()
-            ?: ""
-        set(value) = prefs.edit().putString(KEY_TOKEN, value).apply()
+        get() {
+            val stored = readSecret(KEY_TOKEN)
+            if (stored.isNotEmpty()) return stored
+            // 兼容旧版本/Rust 会话写入的明文令牌文件：读取后立即加密迁移并删除文件。
+            val legacy = readLegacyTokenFile()
+            if (legacy.isNotEmpty()) {
+                writeSecret(KEY_TOKEN, legacy)
+                tokenFile.delete()
+                return legacy
+            }
+            return ""
+        }
+        set(value) = writeSecret(KEY_TOKEN, value)
+
+    /**
+     * 将会话进程新写入的明文令牌文件迁移到加密偏好中并删除明文文件。
+     * 由 WorkerService 定时器低频触发。
+     */
+    fun importTokenFileIfPresent(): Boolean {
+        val legacy = readLegacyTokenFile()
+        if (legacy.isEmpty()) {
+            if (tokenFile.isFile) tokenFile.delete()
+            return false
+        }
+        writeSecret(KEY_TOKEN, legacy)
+        prefs.edit().remove(KEY_SECRET).apply()
+        tokenFile.delete()
+        return true
+    }
+
+    private fun readLegacyTokenFile(): String {
+        if (!tokenFile.isFile) return ""
+        return runCatching { tokenFile.readText().trim() }.getOrDefault("")
+    }
+
+    private fun readSecret(key: String): String {
+        val stored = prefs.getString(key, null) ?: return ""
+        if (stored.isEmpty()) return ""
+        if (!PairingEnvelope.isEncrypted(stored)) return stored
+        return PairingCrypto.decrypt(stored).orEmpty()
+    }
+
+    private fun writeSecret(key: String, value: String) {
+        if (value.isEmpty()) {
+            prefs.edit().remove(key).apply()
+            return
+        }
+        // Keystore 不可用时回退明文存储，保证配对流程可用。
+        val encrypted = PairingCrypto.encrypt(value)
+        prefs.edit().putString(key, encrypted ?: value).apply()
+    }
 
     /**
      * True when the current endpoint was adopted from LAN discovery rather
@@ -54,7 +101,7 @@ class PairingStore(context: Context) {
 
     /** Forget the device token (new pairing). */
     fun clearToken() {
-        prefs.edit().remove(KEY_TOKEN).apply()
+        prefs.edit().remove(KEY_TOKEN).remove(KEY_SECRET).apply()
         tokenFile.delete()
     }
 
