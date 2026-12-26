@@ -177,6 +177,27 @@ class SyncTasksTest {
     }
 
     @Test
+    fun pauseActiveRegistersUnknownRouterSyncAndPreservesProgress() {
+        val sync = SyncStatus("m1", 400, 1_000, "downloading", "", "http://pc/m1.gguf")
+        val created = SyncTasks.pauseActiveList(emptyList(), sync, now = 5_000L)
+        assertEquals(1, created.size)
+        val task = created.single()
+        assertEquals(SyncTaskState.Paused, task.state)
+        assertTrue(task.userPaused)
+        assertEquals(400L, task.receivedBytes)
+        assertEquals(1_000L, task.totalBytes)
+        assertEquals("http://pc/m1.gguf", task.url)
+
+        val existing = listOf(task(id = "m1", state = SyncTaskState.Downloading, total = 500))
+        val paused = SyncTasks.pauseActiveList(existing, sync, now = 6_000L).single()
+        assertEquals(SyncTaskState.Paused, paused.state)
+        assertTrue(paused.userPaused)
+        assertEquals(400L, paused.receivedBytes)
+        assertEquals(1_000L, paused.totalBytes)
+        assertEquals(0.0, paused.speedBps, 0.0)
+    }
+
+    @Test
     fun staleDoneTaskIsDemotedWhenModelIsMissingFromModelStore() {
         val list = listOf(
             task(id = "missing", state = SyncTaskState.Done),

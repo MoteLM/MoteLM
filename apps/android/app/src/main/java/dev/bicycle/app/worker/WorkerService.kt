@@ -495,10 +495,27 @@ class WorkerService : Service() {
 
     /** 响应通知栏「暂停同步」动作。 */
     private fun pauseActiveSync() {
-        val modelId = WorkerState.status.value.sync?.modelId?.takeIf { it.isNotEmpty() }
+        val statusSync = WorkerState.status.value.sync?.takeIf { it.modelId.isNotEmpty() }
+        val modelId = statusSync?.modelId
             ?: SyncTasks.tasks.value.firstOrNull { it.active }?.modelId
             ?: return
-        pauseSync(this, modelId)
+        when (SyncTasks.find(modelId)?.state) {
+            SyncTaskState.Downloading, SyncTaskState.Verifying -> pauseSync(this, modelId)
+            SyncTaskState.Queued, SyncTaskState.WaitingPc -> SyncTasks.markPaused(this, modelId)
+            null -> {
+                // 状态帧先到、SyncTasks 尚未登记：取消原生下载并补建暂停记录。
+                val cancelled = cancelActiveSync()
+                if (cancelled.isNotEmpty()) {
+                    SyncTasks.pauseActive(
+                        context = this,
+                        sync = statusSync ?: SyncStatus(modelId, 0, 0, "downloading", "", ""),
+                    )
+                } else {
+                    AppLog.warn(TAG, "无法暂停同步（原生会话未响应）：$modelId")
+                }
+            }
+            else -> Unit
+        }
     }
 
     /** 启动前快速校验，不触碰磁盘；存储与队列准备放到后台线程。 */
