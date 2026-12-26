@@ -49,7 +49,23 @@ object AppConfig {
      * 优先使用已记录的存储卷；首次调用时优先选择已挂载的可移动 SD 卡，
      * 否则选择内置共享存储，并持久化所选根目录，确保后续挂载变化时行为可预期。
      */
-    fun publicDir(context: Context): File = File(resolveSharedStorageRoot(context), MODEL_DIR)
+    fun publicDir(context: Context): File = publicDirForRoot(resolveSharedStorageRoot(context))
+
+    /** 指定存储卷根目录下的模型目录。 */
+    fun publicDirForRoot(root: File): File = File(root, MODEL_DIR)
+
+    /** 当前可用的共享存储卷根列表：内置主存储 + 已挂载的可移动 SD 卡。 */
+    fun availableSharedVolumes(context: Context): List<File> {
+        val roots = LinkedHashSet<File>()
+        val primary = primarySharedRoot(context)
+        if (primary.isDirectory) roots.add(primary)
+        for (files in context.getExternalFilesDirs(null).drop(1)) {
+            if (files == null) continue
+            val root = rootFromExternalFilesDir(files) ?: continue
+            if (root.isDirectory) roots.add(root)
+        }
+        return roots.toList()
+    }
 
     /** 内置主共享存储卷的根目录（`/storage/emulated/0`）。 */
     fun primarySharedRoot(context: Context): File {
@@ -68,9 +84,14 @@ object AppConfig {
 
     /** 显式将后续模型存储切换到内置主存储卷（用于 SD 卡移除后的恢复）。 */
     fun rememberPrimaryVolume(context: Context) {
+        rememberVolumeRoot(context, primarySharedRoot(context))
+    }
+
+    /** 记录下一次启动/迁移使用的目标存储卷根目录。 */
+    fun rememberVolumeRoot(context: Context, root: File) {
         context.getSharedPreferences(STORAGE_PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_VOLUME_ROOT, primarySharedRoot(context).absolutePath)
+            .putString(KEY_VOLUME_ROOT, root.absolutePath)
             .apply()
     }
 

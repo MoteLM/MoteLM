@@ -57,6 +57,64 @@ object ModelStorage {
         AppConfig.rememberPrimaryVolume(context)
     }
 
+    /** 主动切换存储卷的结果。 */
+    data class VolumeSwitchResult(
+        val ok: Boolean,
+        val error: String = "",
+        val migratedEntries: Int = 0,
+    )
+
+    /** 当前记录的存储卷根目录（尚未记录时为内置主存储）。 */
+    fun currentVolumeRoot(context: Context): File =
+        AppConfig.rememberedVolumeRoot(context) ?: AppConfig.primarySharedRoot(context)
+
+    /** 当前可切换的共享存储卷根目录。 */
+    fun availableSharedVolumes(context: Context): List<File> =
+        AppConfig.availableSharedVolumes(context)
+
+    /**
+     * 主动将模型目录迁移到另一个存储卷并切换后续使用目录。
+     *
+     * 会先合并/移动当前模型的 state.json 与文件；只有全部迁移成功后才持久化新卷，
+     * 失败时保持原卷配置不变并返回错误，供用户重试。请在后台线程调用。
+     */
+    fun switchVolume(
+        context: Context,
+        targetRoot: File,
+        onProgress: ((MigrationProgress) -> Unit)? = null,
+    ): VolumeSwitchResult {
+        val currentRoot = currentVolumeRoot(context)
+        if (currentRoot.absolutePath == targetRoot.absolutePath) {
+            return VolumeSwitchResult(ok = true)
+        }
+        if (!hasPublicAccess(context)) {
+            return VolumeSwitchResult(false, "尚未授予共享存储访问权限")
+        }
+        if (!targetRoot.isDirectory && !targetRoot.mkdirs()) {
+            return VolumeSwitchResult(false, "无法创建目标存储卷目录：${targetRoot.absolutePath}")
+        }
+        if (!targetRoot.canWrite()) {
+            return VolumeSwitchResult(false, "目标存储卷不可写：${targetRoot.absolutePath}")
+        }
+        val sourceDir = AppConfig.publicDirForRoot(currentRoot)
+        val targetDir = AppConfig.publicDirForRoot(targetRoot)
+        if (!targetDir.isDirectory && !targetDir.mkdirs()) {
+            return VolumeSwitchResult(false, "无法创建目标模型目录：${targetDir.absolutePath}")
+        }
+        val migration = ModelStorageMigration.migrate(sourceDir, targetDir, allowCopy = true, onProgress)
+        if (migration.failedEntries > 0) {
+            return VolumeSwitchResult(
+                ok = false,
+                error = migration.error.ifEmpty {
+                    "有 ${migration.failedEntries} 个模型条目未能迁移，请检查目标存储空间后重试"
+                },
+                migratedEntries = migration.movedEntries,
+            )
+        }
+        AppConfig.rememberVolumeRoot(context, targetRoot)
+        return VolumeSwitchResult(ok = true, migratedEntries = migration.movedEntries)
+    }
+
     /**
      * Asks for public storage access: the "All files access" settings page on
      * API 30+, a runtime dialog on API 26-29. No-op when already granted.
