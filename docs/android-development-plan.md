@@ -39,7 +39,8 @@
 
 - [x] 提供真机冒烟脚本 `apps/android/scripts/smoke.ps1` 与检查清单 `docs/android-smoke-test.md`。
 - [x] 本地构建验证需执行完整原生构建 `:app:assembleDebug`（含 arm64 Rust `.so`）。
-- [ ] 增加 `androidTest` instrumentation 冒烟：启动、首次引导、权限授予、页面跳转。
+- [x] 增加 `androidTest` 仪器化基础测试：MainActivity 启动冒烟、Android Keystore 配对加密回归。
+- [ ] 扩展 instrumentation 冒烟覆盖首次引导、权限授予与页面跳转。
 - [ ] 增加一轮真实路由端模型同步 + 推理 + 重启恢复的端到端脚本/记录。
 - [ ] 完整原生构建接入自动 CI：需先经用户确认后再修改 `.github/workflows/`（按 `AGENTS.md` 规则禁止擅自改动自动 CI）。
 

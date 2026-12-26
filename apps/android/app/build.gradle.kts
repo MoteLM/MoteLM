@@ -109,6 +109,38 @@ val keystorePropertiesFile = rootProject.file("keystore.properties")
 if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
+val requireReleaseSigning = (project.findProperty("requireReleaseSigning") as String?)?.toBoolean() == true ||
+    System.getenv("BICYCLE_REQUIRE_RELEASE_SIGNING") == "1"
+if (requireReleaseSigning && !keystorePropertiesFile.exists()) {
+    throw GradleException(
+        "已要求正式发布签名（requireReleaseSigning / BICYCLE_REQUIRE_RELEASE_SIGNING），" +
+            "但缺少 apps/android/keystore.properties；请按 docs/android-release-signing.md 配置。",
+    )
+}
+
+tasks.register("verifyReleaseSigning") {
+    group = "verification"
+    description = "校验正式发布签名配置（apps/android/keystore.properties）是否完整"
+    doLast {
+        if (!keystorePropertiesFile.exists()) {
+            throw GradleException(
+                "缺少 apps/android/keystore.properties；正式发布前必须配置签名，详见 docs/android-release-signing.md。",
+            )
+        }
+        val required = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        val missing = required.filter { (keystoreProperties[it] as String?).isNullOrBlank() }
+        if (missing.isNotEmpty()) {
+            throw GradleException("keystore.properties 缺少字段：${missing.joinToString()}")
+        }
+        val storeFile = rootProject.file(keystoreProperties["storeFile"] as String)
+        if (!storeFile.isFile) {
+            throw GradleException("keystore 文件不存在：${storeFile.absolutePath}")
+        }
+        logger.lifecycle(
+            "正式发布签名配置校验通过：${storeFile.name} / alias=${keystoreProperties["keyAlias"]}",
+        )
+    }
+}
 
 // Version info shown in the packaged APK name:
 // Bicycle-Worker-v0.2.0-<git hash>-arm64-v8a-release.apk
@@ -134,6 +166,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = appVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Shown on the settings page so a tester can tell builds apart.
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
     }
@@ -152,10 +185,14 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Without a keystore (fresh clone) fall back to the debug key so
-            // the release variant still builds; publish only signed ones.
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+            // 无 keystore.properties 时回退 debug 签名仅用于本地/测试构建，禁止用于正式发布。
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning == null) {
+                logger.warn(
+                    "警告：未配置 apps/android/keystore.properties，release 构建使用 debug 签名，仅用于测试，不能作为正式发布包。",
+                )
+            }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -220,4 +257,6 @@ dependencies {
     // The real org.json implementation for JVM unit tests: the mockable
     // android.jar only stubs it ("Method ... not mocked").
     testImplementation(libs.org.json)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

@@ -8,6 +8,19 @@
 
 脚本会安装/复用 debug APK（不存在时构建含 Rust `arm64-v8a` 的完整 APK）、启动 `MainActivity`、确认进入前台、检查崩溃日志并打印版本。若旧包签名不同，按提示先确认是否卸载旧版（公共模型目录保留，配对信息会清除）。
 
+## 仪器化测试
+
+```powershell
+# 编译真机测试 APK 并运行 MainActivity 启动冒烟与 Keystore 加密回归
+.\apps\android\gradlew.bat -p apps/android :app:connectedDebugAndroidTest -PskipRust=true
+```
+
+也可只运行单组：
+```powershell
+adb shell am instrument -w -e class dev.bicycle.app.pairing.PairingCryptoInstrumentedTest `
+  dev.bicycle.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 ## 首次安装 / 权限
 
 - [ ] 首次启动显示引导页，共享存储未授权时无法进入主界面。
