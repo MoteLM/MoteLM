@@ -346,20 +346,30 @@ class WorkerService : Service() {
             }
 
             ACTION_CALIBRATE -> {
+                if (!running) {
+                    WorkerState.publishCalibration(error = "推理服务未运行")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 calibrateThreads()
-                return START_NOT_STICKY
+                return START_STICKY
             }
 
             ACTION_PAUSE_SYNC -> {
+                if (!running) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 pauseActiveSync()
-                return START_NOT_STICKY
+                return START_STICKY
             }
 
             ACTION_SWITCH_MODEL -> {
                 val modelId = intent.getStringExtra(EXTRA_MODEL_ID).orEmpty()
                 if (modelId.isEmpty()) {
                     UiMessages.show("模型 ID 为空，无法切换")
-                    return START_NOT_STICKY
+                    if (!running) stopSelf()
+                    return if (running) START_STICKY else START_NOT_STICKY
                 }
                 promoteToForeground("正在切换模型：$modelId…")
                 WorkerState.publishSwitching(modelId)
