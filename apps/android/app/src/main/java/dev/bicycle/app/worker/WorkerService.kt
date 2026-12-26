@@ -309,10 +309,17 @@ class WorkerService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val discoverCheck = Runnable { maybeDiscover() }
 
+    /** 后台准备存储/同步队列，避免在 Service 主线程扫描模型目录。 */
+    private val prepareExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "bicycle-start-prepare")
+    }
+    private var startSequence = 0
+    private var workerStarting = false
+    private val startWaiters = mutableListOf<(Boolean) -> Unit>()
+
     override fun onCreate() {
         super.onCreate()
         store = PairingStore(this)
-        SyncTasks.ensureLoaded(this)
         createChannel()
         registerNetworkCallback()
     }
@@ -331,11 +338,10 @@ class WorkerService : Service() {
                 promoteToForeground("正在重新连接…")
                 // Keep the model resident across the reconnect.
                 teardownWorker(keepModel = true)
-                if (!startWorker()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                scheduleDiscoverCheck(1_000)
+                launchWorker(
+                    onStarted = { scheduleDiscoverCheck(1_000) },
+                    onFailed = { stopSelf() },
+                )
                 return START_STICKY
             }
 
@@ -357,14 +363,22 @@ class WorkerService : Service() {
                 }
                 promoteToForeground("正在切换模型：$modelId…")
                 WorkerState.publishSwitching(modelId)
-                if (handle == 0L && !startWorker()) {
-                    WorkerState.publishSwitching("")
-                    UiMessages.show("推理服务启动失败，无法切换模型")
-                    stopSelf()
-                    return START_NOT_STICKY
+                if (handle == 0L) {
+                    launchWorker(
+                        onStarted = {
+                            scheduleDiscoverCheck(1_000)
+                            switchModelInternal(modelId)
+                        },
+                        onFailed = {
+                            WorkerState.publishSwitching("")
+                            UiMessages.show("推理服务启动失败，无法切换模型")
+                            stopSelf()
+                        },
+                    )
+                } else {
+                    scheduleDiscoverCheck(1_000)
+                    switchModelInternal(modelId)
                 }
-                scheduleDiscoverCheck(1_000)
-                switchModelInternal(modelId)
                 return START_STICKY
             }
 
@@ -376,11 +390,14 @@ class WorkerService : Service() {
                     if (handle == 0L) "正在连接路由端…" else "推理服务运行中",
                     fromBoot,
                 )
-                if (handle == 0L && !startWorker()) {
-                    stopSelf()
-                    return START_NOT_STICKY
+                if (handle == 0L) {
+                    launchWorker(
+                        onStarted = { scheduleDiscoverCheck(1_000) },
+                        onFailed = { stopSelf() },
+                    )
+                } else {
+                    scheduleDiscoverCheck(1_000)
                 }
-                scheduleDiscoverCheck(1_000)
                 return START_STICKY
             }
         }
@@ -484,31 +501,79 @@ class WorkerService : Service() {
         pauseSync(this, modelId)
     }
 
-    /** Starts the worker session; returns false when it cannot start. */
-    private fun startWorker(): Boolean {
+    /** 启动前快速校验，不触碰磁盘；存储与队列准备放到后台线程。 */
+    private fun preflightWorkerError(): String? {
         if (!NativeWorker.available()) {
-            updateNotification("Rust 库未加载（只构建了 Kotlin）")
-            return false
+            return "Rust 库未加载（只构建了 Kotlin）"
         }
         // Without a credential the worker may still ask the router to pair it
         // (the router console confirms the device).
         val pairRequest = !store.paired && store.pairRequest && store.endpoint.isNotEmpty()
         if (!store.paired && !pairRequest) {
-            updateNotification("未配对：请先在应用里填写路由地址和配对信息")
-            return false
+            return "未配对：请先在应用里填写路由地址和配对信息"
         }
+        return null
+    }
 
-        // 共享存储为强制条件：绝不能让会话启动在旧的私有目录上，
-        // 否则 UI 模型目录与 Rust 模型存储会分裂成两份状态。
-        // allowCopy=false 避免在服务主线程上执行大文件跨卷复制；
-        // 引导门禁阶段已经完成旧模型迁移。
-        val storage = ModelStorage.prepare(this, allowCopy = false)
-        if (!storage.ready) {
-            val message = storage.error.ifEmpty { "共享存储未就绪，请先在应用内完成授权" }
-            AppLog.warn(TAG, message)
-            updateNotification(message)
-            return false
+    /** 中止尚未完成的异步启动准备，忽略过期的后台结果。 */
+    private fun cancelPendingStart() {
+        startSequence++
+        workerStarting = false
+        startWaiters.clear()
+    }
+
+    private fun finishStartAttempt(ok: Boolean) {
+        workerStarting = false
+        val waiters = startWaiters.toList()
+        startWaiters.clear()
+        waiters.forEach { it(ok) }
+    }
+
+    /**
+     * 在后台线程准备同步队列与共享存储，完成后回到主线程创建原生会话。
+     * 多次启动请求会合并等待同一轮准备结果，取消/销毁后过期结果会被丢弃。
+     */
+    private fun launchWorker(
+        onStarted: (() -> Unit)? = null,
+        onFailed: (() -> Unit)? = null,
+    ) {
+        val error = preflightWorkerError()
+        if (error != null) {
+            AppLog.warn(TAG, error)
+            updateNotification(error)
+            onFailed?.invoke()
+            return
         }
+        if (handle != 0L) {
+            onStarted?.invoke()
+            return
+        }
+        startWaiters.add { ok ->
+            if (ok) onStarted?.invoke() else onFailed?.invoke()
+        }
+        if (workerStarting) return
+        workerStarting = true
+        val sequence = ++startSequence
+        prepareExecutor.execute {
+            SyncTasks.ensureLoaded(this)
+            val storage = ModelStorage.prepare(this, allowCopy = false)
+            mainHandler.post {
+                if (sequence != startSequence || !workerStarting) return@post
+                if (!storage.ready) {
+                    val message = storage.error.ifEmpty { "共享存储未就绪，请先在应用内完成授权" }
+                    AppLog.warn(TAG, message)
+                    updateNotification(message)
+                    finishStartAttempt(false)
+                    return@post
+                }
+                finishStartAttempt(startWorkerSession(storage))
+            }
+        }
+    }
+
+    /** 在存储已准备就绪后创建原生会话；仅从主线程调用。 */
+    private fun startWorkerSession(storage: ModelStorage.Preparation): Boolean {
+        val pairRequest = !store.paired && store.pairRequest && store.endpoint.isNotEmpty()
         val modelDir = storage.dir
         val token = store.deviceToken
         // Registration uplink: identity and limits are collected from the
@@ -579,6 +644,7 @@ class WorkerService : Service() {
      * right after does not fail with `model_not_present`.
      */
     private fun teardownWorker(keepModel: Boolean = false) {
+        cancelPendingStart()
         stopTicker()
         running = false
         val hadSession = handle != 0L
@@ -734,7 +800,7 @@ class WorkerService : Service() {
             // The router moved, not the model: keep it loaded.
             teardownWorker(keepModel = true)
         }
-        if (!startWorker()) stopSelf()
+        launchWorker(onFailed = { stopSelf() })
     }
 
     override fun onDestroy() {
@@ -742,6 +808,7 @@ class WorkerService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         stopDiscovery()
         teardownWorker()
+        prepareExecutor.shutdownNow()
         super.onDestroy()
     }
 
