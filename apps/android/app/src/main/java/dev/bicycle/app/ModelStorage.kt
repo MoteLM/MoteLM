@@ -46,6 +46,17 @@ object ModelStorage {
     /** True when the app may read and write public storage. */
     fun hasPublicAccess(context: Context): Boolean = AppConfig.hasPublicAccess(context)
 
+    /** 检查当前记录的存储卷是否不是内置主存储卷，用于错误页提供切换入口。 */
+    fun canUsePrimaryVolume(context: Context): Boolean {
+        val remembered = AppConfig.rememberedVolumeRoot(context) ?: return false
+        return remembered.absolutePath != AppConfig.primarySharedRoot(context).absolutePath
+    }
+
+    /** SD 卡移除后把后续模型存储切回内置存储。 */
+    fun usePrimaryVolume(context: Context) {
+        AppConfig.rememberPrimaryVolume(context)
+    }
+
     /**
      * Asks for public storage access: the "All files access" settings page on
      * API 30+, a runtime dialog on API 26-29. No-op when already granted.
@@ -84,13 +95,25 @@ object ModelStorage {
      * multi-GB files. [allowCopy] is false on worker/boot paths so a service
      * start never blocks on a large copy; the onboarding gate runs with it on.
      */
-    fun prepare(context: Context, allowCopy: Boolean = true): Preparation {
+    fun prepare(
+        context: Context,
+        allowCopy: Boolean = true,
+        onProgress: ((MigrationProgress) -> Unit)? = null,
+    ): Preparation {
         val target = publicDir(context)
         if (!hasPublicAccess(context)) {
             return Preparation(
                 ready = false,
                 dir = target,
                 error = "尚未授予共享存储访问权限，无法读写公共模型目录",
+            )
+        }
+        val remembered = AppConfig.rememberedVolumeRoot(context)
+        if (remembered != null && !remembered.isDirectory) {
+            return Preparation(
+                ready = false,
+                dir = target,
+                error = "已选择的存储卷不可用（${remembered.absolutePath}），请重新插入存储卡或改用手机内置存储",
             )
         }
         if (!target.isDirectory && !target.mkdirs()) {
@@ -107,13 +130,15 @@ object ModelStorage {
                 error = "公共模型目录不可写：${target.absolutePath}",
             )
         }
-        val migration = ModelStorageMigration.migrate(legacyDir(context), target, allowCopy)
+        val migration = ModelStorageMigration.migrate(legacyDir(context), target, allowCopy, onProgress)
         if (migration.failedEntries > 0) {
             return Preparation(
                 ready = false,
                 dir = target,
                 migratedEntries = migration.movedEntries,
-                error = "有 ${migration.failedEntries} 个旧模型条目未能迁移到公共目录，请检查存储空间后重试",
+                error = migration.error.ifEmpty {
+                    "有 ${migration.failedEntries} 个旧模型条目未能迁移到公共目录，请检查存储空间后重试"
+                },
             )
         }
         if (migration.movedEntries > 0) {

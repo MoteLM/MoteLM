@@ -4,7 +4,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -188,7 +187,7 @@ class ModelStorageMigrationTest {
     }
 
     @Test
-    fun corruptLegacyStateIsPreservedForRustRecoveryWhenTargetHasNone() {
+    fun corruptLegacyStateIsRebuiltFromVerifiedMarkers() {
         writeModel(legacy, "model-a", 4)
         File(legacy, "state.json").writeText("{not valid json")
 
@@ -196,9 +195,64 @@ class ModelStorageMigrationTest {
 
         assertTrue(result.ok)
         assertTrue(result.stateMerged)
-        assertNotNull(File(target, "state.json").readText().takeIf { it.startsWith("{not") })
+        val models = readState(target).getJSONObject("models")
+        assertEquals("present", models.getJSONObject("model-a").getString("state"))
+        assertEquals(4L, models.getJSONObject("model-a").getLong("size_bytes"))
+        assertTrue(models.getJSONObject("model-a").getBoolean("sha256_verified"))
         assertFalse(File(legacy, "state.json").exists())
         assertTrue(File(target, "model-a/model.gguf").isFile)
+    }
+
+    @Test
+    fun recoversOrphanVerifiedTargetModelAndCleansStaleRecords() {
+        writeModel(target, "known", 4)
+        writeModel(target, "orphan", 8)
+        writeState(
+            target,
+            state(
+                record("known", 4, lastUsed = 10),
+                record("ghost", 12, lastUsed = 30),
+                record("half", 10, state = "syncing", lastUsed = 20),
+                active = "ghost",
+            ),
+        )
+        legacy.deleteRecursively()
+
+        val result = ModelStorageMigration.migrate(legacy, target, allowCopy = false)
+
+        assertTrue(result.ok)
+        assertTrue(result.stateMerged)
+        val merged = readState(target)
+        val models = merged.getJSONObject("models")
+        assertEquals("present", models.getJSONObject("known").getString("state"))
+        assertEquals("present", models.getJSONObject("orphan").getString("state"))
+        assertEquals(8L, models.getJSONObject("orphan").getLong("size_bytes"))
+        assertTrue(models.getJSONObject("orphan").getBoolean("sha256_verified"))
+        assertEquals("failed", models.getJSONObject("ghost").getString("state"))
+        assertEquals("failed", models.getJSONObject("half").getString("state"))
+        assertTrue(merged.isNull("active_model"))
+
+        // A second pass makes no changes and leaves the file untouched.
+        val again = ModelStorageMigration.migrate(legacy, target, allowCopy = false)
+        assertTrue(again.ok)
+        assertFalse(again.stateMerged)
+    }
+
+    @Test
+    fun reportsMigrationProgressPerEntry() {
+        writeModel(legacy, "model-a", 4)
+        writeModel(legacy, "model-b", 6)
+        val events = mutableListOf<MigrationProgress>()
+
+        val result = ModelStorageMigration.migrate(legacy, target, allowCopy = false) {
+            events.add(it)
+        }
+
+        assertTrue(result.ok)
+        assertTrue(events.isNotEmpty())
+        assertTrue(events.all { it.totalEntries == 2 })
+        assertEquals(0, events.first().processedEntries)
+        assertEquals(2, events.last().processedEntries)
     }
 
     @Test

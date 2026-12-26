@@ -13,7 +13,34 @@ import dev.bicycle.app.worker.WorkerService
  * is requested too (recommended, not blocking service start).
  */
 object PermissionActions {
-    /** Runs [onGranted] now or asks for shared storage first. */
+    /** 启动服务/同步/下载前缺失的权限，按申请顺序返回。 */
+    internal fun missingStartPermissions(
+        hasStorage: Boolean,
+        hasNotifications: Boolean,
+    ): List<AppPermission> = buildList {
+        if (!hasStorage) add(AppPermission.Storage)
+        if (!hasNotifications) add(AppPermission.Notification)
+    }
+
+    /** 只有共享存储是必需权限，拒绝通知仍允许启动 Worker。 */
+    internal fun blocksServiceStart(permission: AppPermission): Boolean =
+        permission == AppPermission.Storage
+
+    /**
+     * 通知权限已被拒绝过一次后，跳过可选的重复通知请求，
+     * 让调用方改为引导用户到系统设置手动开启。
+     */
+    internal fun requestableStartPermissions(
+        missing: List<AppPermission>,
+        notificationPermanentlyDenied: Boolean,
+    ): List<AppPermission> =
+        if (notificationPermanentlyDenied) {
+            missing.filterNot { it == AppPermission.Notification }
+        } else {
+            missing
+        }
+
+    /** 立即执行 [onGranted]，或先申请共享存储权限后再执行。 */
     fun ensureStorage(
         context: Context,
         onDenied: (() -> Unit)? = null,
@@ -31,18 +58,29 @@ object PermissionActions {
     }
 
     /**
-     * Requests missing shared-storage (required) and notification (optional)
-     * permissions in order. Storage denial invokes [onBlocked] and never runs
-     * the action; notification denial still proceeds.
+     * 按顺序申请缺失的共享存储（必需）与通知（可选）权限。
+     * 拒绝共享存储会调用 [onBlocked] 且不执行动作；拒绝通知仍继续执行。
      */
     fun ensureStartPermissions(
         context: Context,
         onBlocked: () -> Unit,
         onReady: () -> Unit,
     ) {
-        val missing = buildList {
-            if (!AppPermissions.hasStorage(context)) add(AppPermission.Storage)
-            if (!AppPermissions.hasNotifications(context)) add(AppPermission.Notification)
+        val missingBeforeFilter = missingStartPermissions(
+            hasStorage = AppPermissions.hasStorage(context),
+            hasNotifications = AppPermissions.hasNotifications(context),
+        )
+        val notificationPermanentlyDenied =
+            !AppPermissions.hasNotifications(context) && PermissionPrefs(context).notificationDenied
+        val missing = requestableStartPermissions(
+            missing = missingBeforeFilter,
+            notificationPermanentlyDenied = notificationPermanentlyDenied,
+        )
+        if (notificationPermanentlyDenied &&
+            AppPermission.Notification !in missing &&
+            AppPermission.Storage !in missing
+        ) {
+            UiMessages.show("通知权限未开启，可在「设置 → 保活与权限」中手动开启")
         }
         if (missing.isEmpty()) {
             onReady()
@@ -58,7 +96,7 @@ object PermissionActions {
                 permission = permission,
                 onGranted = { enqueue(index + 1) },
                 onDenied = {
-                    if (permission == AppPermission.Storage) onBlocked()
+                    if (blocksServiceStart(permission)) onBlocked()
                     else enqueue(index + 1)
                 },
             )
@@ -66,7 +104,7 @@ object PermissionActions {
         enqueue(0)
     }
 
-    /** App startup/auto-reconnect: request missing permissions, then run [action]. */
+    /** App 启动/自动重连：先补齐缺失权限，再执行 [action]。 */
     fun onAppStarted(context: Context, action: () -> Unit) {
         ensureStartPermissions(
             context = context,
@@ -109,7 +147,7 @@ object PermissionActions {
         )
     }
 
-    /** Model download: storage authorization must succeed before syncing starts. */
+    /** 模型下载：必须先授权共享存储成功，才开始入队与同步。 */
     fun requestModelSync(
         context: Context,
         modelId: String,

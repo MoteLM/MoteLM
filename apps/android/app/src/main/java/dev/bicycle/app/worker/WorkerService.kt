@@ -66,7 +66,12 @@ class WorkerService : Service() {
         const val ACTION_RESTART = "dev.bicycle.app.action.RESTART"
         const val ACTION_CALIBRATE = "dev.bicycle.app.action.CALIBRATE"
         const val ACTION_SWITCH_MODEL = "dev.bicycle.app.action.SWITCH_MODEL"
+        const val ACTION_PAUSE_SYNC = "dev.bicycle.app.action.PAUSE_SYNC"
+        const val EXTRA_OPEN_ROUTE = "dev.bicycle.app.extra.OPEN_ROUTE"
         private const val EXTRA_MODEL_ID = "dev.bicycle.app.extra.MODEL_ID"
+
+        /** 通知栏动作打开的目标路由键（与 BicycleApp 详情路由一致）。 */
+        const val ROUTE_SYNC_TASKS = "sync-tasks"
 
         @Volatile
         var running: Boolean = false
@@ -76,7 +81,7 @@ class WorkerService : Service() {
         @Volatile
         private var handle = 0L
 
-        /** Shared storage must be granted and public dir ready before any service work. */
+        /** 服务启动/切换/同步前必须已授权共享存储且公共目录就绪。 */
         private fun storageReady(context: Context): Boolean =
             ModelStorage.hasPublicAccess(context) && ModelStorage.isReady(context)
 
@@ -287,7 +292,13 @@ class WorkerService : Service() {
     private var tickerThread: HandlerThread? = null
     private var tickerHandler: Handler? = null
     /** Last notification content, so identical refreshes are skipped. */
-    private data class NotificationState(val text: String, val progress: Int?, val reconnect: Boolean)
+    private data class NotificationState(
+        val text: String,
+        val progress: Int?,
+        val reconnect: Boolean,
+        val pauseSync: Boolean = false,
+        val showTasks: Boolean = false,
+    )
 
     private var lastNotification: NotificationState? = null
 
@@ -301,6 +312,7 @@ class WorkerService : Service() {
     override fun onCreate() {
         super.onCreate()
         store = PairingStore(this)
+        SyncTasks.ensureLoaded(this)
         createChannel()
         registerNetworkCallback()
     }
@@ -329,6 +341,11 @@ class WorkerService : Service() {
 
             ACTION_CALIBRATE -> {
                 calibrateThreads()
+                return START_NOT_STICKY
+            }
+
+            ACTION_PAUSE_SYNC -> {
+                pauseActiveSync()
                 return START_NOT_STICKY
             }
 
@@ -459,6 +476,14 @@ class WorkerService : Service() {
         }, "model-switch").start()
     }
 
+    /** 响应通知栏「暂停同步」动作。 */
+    private fun pauseActiveSync() {
+        val modelId = WorkerState.status.value.sync?.modelId?.takeIf { it.isNotEmpty() }
+            ?: SyncTasks.tasks.value.firstOrNull { it.active }?.modelId
+            ?: return
+        pauseSync(this, modelId)
+    }
+
     /** Starts the worker session; returns false when it cannot start. */
     private fun startWorker(): Boolean {
         if (!NativeWorker.available()) {
@@ -473,10 +498,10 @@ class WorkerService : Service() {
             return false
         }
 
-        // Shared storage is mandatory: never let a session start on the old
-        // app-private dir, otherwise the UI catalog and Rust store split.
-        // allowCopy=false keeps a large cross-volume migration off this main
-        // thread; the onboarding gate already copied legacy models there.
+        // 共享存储为强制条件：绝不能让会话启动在旧的私有目录上，
+        // 否则 UI 模型目录与 Rust 模型存储会分裂成两份状态。
+        // allowCopy=false 避免在服务主线程上执行大文件跨卷复制；
+        // 引导门禁阶段已经完成旧模型迁移。
         val storage = ModelStorage.prepare(this, allowCopy = false)
         if (!storage.ready) {
             val message = storage.error.ifEmpty { "共享存储未就绪，请先在应用内完成授权" }
@@ -847,7 +872,15 @@ class WorkerService : Service() {
                 if (queued > 0) "运行中 · 同步队列 $queued 个模型" else "运行中 · 等待模型加载"
             else -> "运行中 · $model"
         }
-        updateNotification(text, sync?.takeIf { it.phase == "downloading" }?.percent, reconnect = handle != 0L && status?.online != true)
+        val pauseSync = sync?.phase == "downloading" || sync?.phase == "verifying"
+        val showTasks = sync != null || SyncTasks.tasks.value.any { it.state != SyncTaskState.Done }
+        updateNotification(
+            text = text,
+            progress = sync?.takeIf { it.phase == "downloading" }?.percent,
+            reconnect = handle != 0L && status?.online != true,
+            pauseSync = pauseSync,
+            showTasks = showTasks,
+        )
     }
 
     // Last values logged, so the log only records transitions.
@@ -1066,6 +1099,8 @@ class WorkerService : Service() {
         text: String,
         progress: Int? = null,
         reconnect: Boolean = false,
+        pauseSync: Boolean = false,
+        showTasks: Boolean = false,
     ): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -1091,6 +1126,25 @@ class WorkerService : Service() {
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentIntent(open)
             .setOngoing(true)
+        if (showTasks) {
+            val tasks = PendingIntent.getActivity(
+                this,
+                4,
+                Intent(this, MainActivity::class.java)
+                    .putExtra(EXTRA_OPEN_ROUTE, ROUTE_SYNC_TASKS),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(Notification.Action.Builder(null, "同步任务", tasks).build())
+        }
+        if (pauseSync) {
+            val pause = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, WorkerService::class.java).setAction(ACTION_PAUSE_SYNC),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null, "暂停同步", pause).build())
+        }
         // While the router is unreachable, offer a manual retry next to stop.
         if (reconnect) {
             builder.addAction(Notification.Action.Builder(null, "重连", restart).build())
@@ -1103,11 +1157,20 @@ class WorkerService : Service() {
     }
 
     @Synchronized
-    private fun updateNotification(text: String, progress: Int? = null, reconnect: Boolean = false) {
-        val state = NotificationState(text, progress, reconnect)
+    private fun updateNotification(
+        text: String,
+        progress: Int? = null,
+        reconnect: Boolean = false,
+        pauseSync: Boolean = false,
+        showTasks: Boolean = false,
+    ) {
+        val state = NotificationState(text, progress, reconnect, pauseSync, showTasks)
         if (state == lastNotification) return
         lastNotification = state
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text, progress, reconnect))
+        manager.notify(
+            NOTIFICATION_ID,
+            buildNotification(text, progress, reconnect, pauseSync, showTasks),
+        )
     }
 }

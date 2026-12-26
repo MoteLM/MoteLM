@@ -47,6 +47,9 @@ fun PermissionRequestHost() {
         if (awaitingStorageSettingsId == request.id) awaitingStorageSettingsId = null
         if (runtimeStorageId == request.id) runtimeStorageId = null
         if (notificationId == request.id) notificationId = null
+        if (request.permission == AppPermission.Notification) {
+            PermissionPrefs(context).recordNotificationResult(granted)
+        }
         if (granted) request.onGranted() else request.onDenied?.invoke()
     }
 

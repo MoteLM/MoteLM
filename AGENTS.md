@@ -104,6 +104,7 @@ cd apps/desktop && pnpm tauri dev   # Tauri 窗口 + Vite HMR
 - **Rust 工具链**：Edition 2024，MSRV 1.94.1；跨 crate 共享依赖统一在根 `Cargo.toml` 的 `[workspace.dependencies]` 中声明。
 - **Commit 规范**：遵循 Conventional Commits，例如 `feat(router): ...`、`fix(android): ...`、`refactor: ...`。
 - **严禁提交**：`third_party/llama.cpp/`、`*.gguf`、`apps/android/local.properties`、`apps/android/keystore/`、`apps/android/keystore.properties`。
+- **不要自行修改自动 CI**：未经明确要求，不得修改 `.github/workflows/` 下的 CI 工作流文件；如需调整 CI，先提出方案并等待确认。
 - **变更验证**：
   - 修改 Rust 代码后运行 `cargo test --workspace`（或至少覆盖受影响 crate）与 `cargo check --workspace`。
   - 修改 `apps/desktop/src/` 后运行 `pnpm --dir apps/desktop run build`。

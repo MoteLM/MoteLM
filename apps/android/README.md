@@ -82,6 +82,14 @@ on API 26-29.
   records against the GGUF files on disk, and copies across volumes atomically
   when a plain rename is impossible (off the main thread in the onboarding
   gate), so the UI and Rust store never show inconsistent model state.
+- The first resolved shared-storage volume is remembered. If a removable SD
+  card disappears later, preparation fails explicitly and the recovery screen
+  offers switching to built-in storage instead of silently showing an empty
+  model directory on another volume.
+- Every preparation pass reconciles `state.json` with disk: stale `present`
+  records are demoted, leftover `syncing` records become `failed`, and orphan
+  model directories carrying `.verified` markers rebuild their records
+  (matching Rust `ModelStore::recover_from_disk`).
 - If the grant disappears while the service is running, the worker is stopped
   and the gate returns to onboarding until storage is authorized again.
 - Stale persisted `Done` sync tasks for models missing from the canonical
@@ -134,6 +142,12 @@ gradle -p apps/android :app:assembleDebug -PskipRust=true
 
 `app/build.gradle.kts` passes the NDK linkers (`CC_*`, `AR_*`,
 `CARGO_TARGET_*_LINKER`) to cargo, so no `cargo-ndk` is needed.
+
+## 冒烟测试与开发计划
+
+- Development plan and priority order: [docs/android-development-plan.md](../../docs/android-development-plan.md)
+- Manual device smoke checklist: [docs/android-smoke-test.md](../../docs/android-smoke-test.md)
+- Automated basic launch smoke: `.\apps\android\scripts\smoke.ps1 -Serial <device-serial>`
 
 ## Install
 
