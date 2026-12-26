@@ -85,7 +85,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Shares files from /sdcard and the app dirs via content:// URIs. -->
+        <!-- 仅共享公共模型目录与缓存目录，避免暴露整张 /sdcard 或配对数据。 -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
