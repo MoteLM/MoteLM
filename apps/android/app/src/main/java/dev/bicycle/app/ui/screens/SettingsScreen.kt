@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,8 @@ import dev.bicycle.app.ui.components.formatBytes
 import dev.bicycle.app.ui.theme.BicycleThemeTokens
 import dev.bicycle.app.ui.theme.MonoFontFamily
 import dev.bicycle.app.worker.WorkerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 设置: device identity card, inline quick theme switcher, live status summaries
@@ -126,9 +129,13 @@ fun SettingsScreen(
         val storage = AppConfig.hasPublicAccess(context)
         listOf(notif, battery, storage).count { it }
     }
-    val storageSummary = remember(epoch) {
-        val snap = ModelCatalog.load(context)
-        "已用 ${formatBytes(snap.usedBytes)} / 配额 ${formatBytes(snap.quotaBytes)}（${snap.models.count { it.installed }} 个模型）"
+    var storageSummary by remember { mutableStateOf("正在读取存储信息…") }
+    LaunchedEffect(epoch) {
+        // 在 IO 线程读取 state.json 与 StatFs，避免进入设置页时主线程 I/O。
+        storageSummary = withContext(Dispatchers.IO) {
+            val snap = ModelCatalog.load(context)
+            "已用 ${formatBytes(snap.usedBytes)} / 配额 ${formatBytes(snap.quotaBytes)}（${snap.models.count { it.installed }} 个模型）"
+        }
     }
     val hardwareSummary = remember {
         val cores = DeviceInfo.cpuCores()

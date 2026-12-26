@@ -18,12 +18,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.bicycle.app.core.AppConfig
 import dev.bicycle.app.state.ModelCatalog
+import dev.bicycle.app.state.ModelSnapshot
 import dev.bicycle.app.ui.UiMessages
 import dev.bicycle.app.ui.components.InfoRow
 import dev.bicycle.app.ui.components.SectionCard
@@ -44,8 +48,10 @@ import dev.bicycle.app.ui.components.Tone
 import dev.bicycle.app.ui.components.formatBytes
 import dev.bicycle.app.ui.theme.BicycleThemeTokens
 import dev.bicycle.app.ui.theme.MonoFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** 存储: visual capacity meter, directory path and LRU quota facts. */
+/** 存储：容量进度条、模型目录路径与 LRU 配额说明。 */
 @Composable
 fun StorageScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -54,12 +60,26 @@ fun StorageScreen(modifier: Modifier = Modifier) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { epoch++ }
 
     val modelsDir = remember(epoch) { AppConfig.modelsDir(context).absolutePath }
-    val storage = remember(epoch) { ModelCatalog.load(context) }
-    val percent = if (storage.quotaBytes <= 0) 0 else {
-        ((storage.usedBytes * 100) / storage.quotaBytes).toInt().coerceIn(0, 100)
+    var storage by remember { mutableStateOf<ModelSnapshot?>(null) }
+    LaunchedEffect(epoch) {
+        // 在 IO 线程读取 state.json 与 StatFs，避免页面切换阻塞主线程。
+        storage = withContext(Dispatchers.IO) { ModelCatalog.load(context) }
     }
-    val ratio = if (storage.quotaBytes <= 0) 0f else {
-        (storage.usedBytes.toFloat() / storage.quotaBytes).coerceIn(0f, 1f)
+    val snapshot = storage
+    if (snapshot == null) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.padding(24.dp))
+        }
+        return
+    }
+    val percent = if (snapshot.quotaBytes <= 0) 0 else {
+        ((snapshot.usedBytes * 100) / snapshot.quotaBytes).toInt().coerceIn(0, 100)
+    }
+    val ratio = if (snapshot.quotaBytes <= 0) 0f else {
+        (snapshot.usedBytes.toFloat() / snapshot.quotaBytes).coerceIn(0f, 1f)
     }
 
     Column(
@@ -79,11 +99,11 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    formatBytes(storage.usedBytes),
+                    formatBytes(snapshot.usedBytes),
                     style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFontFamily),
                 )
                 Text(
-                    "/ ${formatBytes(storage.quotaBytes)}",
+                    "/ ${formatBytes(snapshot.quotaBytes)}",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 3.dp),
@@ -114,10 +134,10 @@ fun StorageScreen(modifier: Modifier = Modifier) {
 
             HorizontalDivider(color = tokens.cardBorder)
 
-            InfoRow("已就绪模型数", "${storage.models.count { it.installed }} 个")
-            InfoRow("模型已占空间", formatBytes(storage.usedBytes), mono = true)
-            InfoRow("模型存储配额", formatBytes(storage.quotaBytes), mono = true)
-            InfoRow("磁盘剩余可用", formatBytes(storage.freeBytes), mono = true)
+            InfoRow("已就绪模型数", "${snapshot.models.count { it.installed }} 个")
+            InfoRow("模型已占空间", formatBytes(snapshot.usedBytes), mono = true)
+            InfoRow("模型存储配额", formatBytes(snapshot.quotaBytes), mono = true)
+            InfoRow("磁盘剩余可用", formatBytes(snapshot.freeBytes), mono = true)
         }
 
         SectionCard(
