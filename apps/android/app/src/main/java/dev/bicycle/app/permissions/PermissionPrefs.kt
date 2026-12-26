@@ -16,12 +16,21 @@ class PermissionPrefs(context: Context) {
             prefs.edit().putBoolean(KEY_NOTIFICATION_DENIED, value).apply()
         }
 
+    /** 是否已经提示过“通知权限未开启”的引导，避免每次启动/动作重复弹 Snackbar。 */
+    var notificationHintShown: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATION_HINT_SHOWN, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_NOTIFICATION_HINT_SHOWN, value).apply()
+        }
+
     fun recordNotificationResult(granted: Boolean) {
         notificationDenied = !granted
+        if (granted) notificationHintShown = false
     }
 
     private companion object {
         const val PREFS = "permissions"
         const val KEY_NOTIFICATION_DENIED = "notification_denied"
+        const val KEY_NOTIFICATION_HINT_SHOWN = "notification_hint_shown"
     }
 }

@@ -66,20 +66,28 @@ object PermissionActions {
         onBlocked: () -> Unit,
         onReady: () -> Unit,
     ) {
+        val prefs = PermissionPrefs(context)
+        val notificationsGranted = AppPermissions.hasNotifications(context)
+        if (notificationsGranted && (prefs.notificationDenied || prefs.notificationHintShown)) {
+            // 用户可能在系统设置中重新授予了通知权限，及时清理失效提示状态。
+            prefs.recordNotificationResult(true)
+        }
         val missingBeforeFilter = missingStartPermissions(
             hasStorage = AppPermissions.hasStorage(context),
-            hasNotifications = AppPermissions.hasNotifications(context),
+            hasNotifications = notificationsGranted,
         )
         val notificationPermanentlyDenied =
-            !AppPermissions.hasNotifications(context) && PermissionPrefs(context).notificationDenied
+            !notificationsGranted && prefs.notificationDenied
         val missing = requestableStartPermissions(
             missing = missingBeforeFilter,
             notificationPermanentlyDenied = notificationPermanentlyDenied,
         )
         if (notificationPermanentlyDenied &&
             AppPermission.Notification !in missing &&
-            AppPermission.Storage !in missing
+            AppPermission.Storage !in missing &&
+            !prefs.notificationHintShown
         ) {
+            prefs.notificationHintShown = true
             UiMessages.show("通知权限未开启，可在「设置 → 保活与权限」中手动开启")
         }
         if (missing.isEmpty()) {
