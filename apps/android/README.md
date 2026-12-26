@@ -147,6 +147,7 @@ gradle -p apps/android :app:assembleDebug -PskipRust=true
 
 - Development plan and priority order: [docs/android-development-plan.md](../../docs/android-development-plan.md)
 - Manual device smoke checklist: [docs/android-smoke-test.md](../../docs/android-smoke-test.md)
+- Release signing checklist: [docs/android-release-signing.md](../../docs/android-release-signing.md)
 - Automated basic launch smoke: `.\apps\android\scripts\smoke.ps1 -Serial <device-serial>`
 
 ## Install

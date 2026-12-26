@@ -52,7 +52,8 @@
 ## P3 可观测性与发布工程
 
 - [x] `AppLog` 历史日志持久化到应用私有目录，重启后保留最近日志；日志不参与云备份/设备迁移。
-- [ ] 正式 release 必须使用固定 keystore 签名；缺失时在发布流程显式失败或输出显著警告。
+- [x] 增加 `verifyReleaseSigning` 与 `-PrequireReleaseSigning=true` 签名强校验，补齐正式发布签名规范文档 `docs/android-release-signing.md`。
+- [ ] 正式发布流程强制签名（发布工作流是否启用强校验需先确认后再改自动 CI）。
 - [ ] 明确覆盖安装与卸载重装的升级策略（配对凭据备份/恢复、模型目录保留说明）。
 - [ ] 评估 `MANAGE_EXTERNAL_STORAGE` 在目标分发渠道（侧载 vs Google Play）的合规性。
 
