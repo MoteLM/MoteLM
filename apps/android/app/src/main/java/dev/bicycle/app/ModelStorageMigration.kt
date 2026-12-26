@@ -422,10 +422,20 @@ internal object ModelStorageMigration {
         return chosen
     }
 
-    /**
-     * 校验状态记录与目标目录真实文件，并恢复带 `.verified` 标记的孤儿模型目录
+    /** 校验状态记录与目标目录真实文件，并恢复带 `.verified` 标记的孤儿模型目录
      * （与 Rust `ModelStore::recover_from_disk` 一致）。无变化时返回 null。
      */
+    private fun verifiedGgufSize(dir: File): Long? {
+        if (!dir.isDirectory) return null
+        val marker = runCatching { File(dir, ".verified").readText().trim() }.getOrNull()
+            ?: return null
+        if (marker.length != 64) return null
+        return dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) }
+            .maxOfOrNull { it.length() }
+            ?.takeIf { it > 0L }
+    }
+
     private fun reconcileState(state: JSONObject?, targetDir: File): JSONObject? {
         var changed = false
         val models = JSONObject()
@@ -445,6 +455,18 @@ internal object ModelStorageMigration {
                     // 进程崩溃遗留的同步中记录；与 ModelStore::open 保持同样迁移。
                     record.put("state", FAILED)
                     record.put("sha256_verified", false)
+                } else if (diskState == FAILED) {
+                    // 文件与 `.verified` 标记都完整时，修复错误标记为 failed 的记录。
+                    val verifiedSize = verifiedGgufSize(File(targetDir, id))
+                    val recordedSize = record.optLong("size_bytes")
+                    if (verifiedSize != null &&
+                        (recordedSize <= 0L || recordedSize == verifiedSize)
+                    ) {
+                        record.put("state", PRESENT)
+                        record.put("size_bytes", verifiedSize)
+                        record.put("sha256_verified", true)
+                        record.put("partial_bytes", 0)
+                    }
                 }
                 if (record.toString() != before) changed = true
                 models.put(id, record)
@@ -457,12 +479,7 @@ internal object ModelStorageMigration {
             if (!dir.isDirectory || dir.name.startsWith(".")) continue
             val id = dir.name
             if (existing?.has(id) == true) continue
-            val marker = runCatching { File(dir, ".verified").readText().trim() }.getOrNull()
-            if (marker == null || marker.length != 64) continue
-            val size = dir.listFiles().orEmpty()
-                .filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) }
-                .maxOfOrNull { it.length() } ?: 0L
-            if (size <= 0L) continue
+            val size = verifiedGgufSize(dir) ?: continue
             models.put(
                 id,
                 JSONObject()

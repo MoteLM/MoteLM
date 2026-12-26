@@ -256,6 +256,44 @@ class ModelStorageMigrationTest {
     }
 
     @Test
+    fun failedRecordWithVerifiedFilesIsRecovered() {
+        writeModel(target, "model-a", 4)
+        writeState(
+            target,
+            state(record("model-a", 4, state = "failed", lastUsed = 10)),
+        )
+        legacy.deleteRecursively()
+
+        val result = ModelStorageMigration.migrate(legacy, target, allowCopy = false)
+
+        assertTrue(result.ok)
+        assertTrue(result.stateMerged)
+        val recovered = readState(target).getJSONObject("models").getJSONObject("model-a")
+        assertEquals("present", recovered.getString("state"))
+        assertTrue(recovered.getBoolean("sha256_verified"))
+        assertEquals(4L, recovered.getLong("size_bytes"))
+        assertEquals(10L, recovered.getLong("last_used"))
+    }
+
+    @Test
+    fun failedRecordWithoutVerifiedMarkerStaysFailed() {
+        val dir = File(target, "model-b").apply { mkdirs() }
+        File(dir, "model.gguf").writeBytes(ByteArray(6))
+        writeState(
+            target,
+            state(record("model-b", 6, state = "failed", lastUsed = 7)),
+        )
+        legacy.deleteRecursively()
+
+        val result = ModelStorageMigration.migrate(legacy, target, allowCopy = false)
+
+        assertTrue(result.ok)
+        val record = readState(target).getJSONObject("models").getJSONObject("model-b")
+        assertEquals("failed", record.getString("state"))
+        assertFalse(record.getBoolean("sha256_verified"))
+    }
+
+    @Test
     fun nonPresentRecordsAreNotAdvertisedAsInstalled() {
         writeState(
             legacy,
