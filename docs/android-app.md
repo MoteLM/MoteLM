@@ -110,7 +110,7 @@ Compose 页面 ── collectAsStateWithLifecycle() ── 自动重组
 | 对象 | 职责 |
 |---|---|
 | `state/WorkerState` | 进程级状态快照：服务/会话/在线/:llm/模型/同步/配对/电量/温度 |
-| `state/AppLog` | 最近 200 条 Kotlin 侧事件（服务生命周期、连接与同步迁移、配对） |
+| `state/AppLog` | 最近 500 条 Kotlin 侧事件并持久化到应用私有偏好（重启保留、排除备份），Rust 日志同时镜像到 logcat |
 | `state/ModelCatalog` | 只读解析 `models/state.json`（Rust `worker-core::store` 写出的同一份文件）；`DeleteModelResult` 解析删除结果并映射中文提示 |
 | `state/RepoCatalog` | 仓库页数据：解析路由端 `GET /models` JSON（`{"models":[…]}` 或数组）、按端口推导 HTTP 地址、合并 gRPC `RepoModels` 与会话安装状态、离线缓存 |
 | `state/SyncTasks` | 模型同步队列与历史（持久化到 SharedPreferences）：排队 / 下载 / 校验 / 暂停 / 完成 / 失败，实时速率与 ETA，服务重启后继续 |

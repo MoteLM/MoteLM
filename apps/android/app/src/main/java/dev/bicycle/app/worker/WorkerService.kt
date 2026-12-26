@@ -319,6 +319,7 @@ class WorkerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLog.attach(this)
         store = PairingStore(this)
         createChannel()
         registerNetworkCallback()

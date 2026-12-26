@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.bicycle.app.core.UiPrefs
+import dev.bicycle.app.state.AppLog
 import dev.bicycle.app.ui.BicycleRoot
 import dev.bicycle.app.ui.theme.BicycleTheme
 import dev.bicycle.app.worker.WorkerService
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.attach(applicationContext)
         pendingRoute = intent?.getStringExtra(WorkerService.EXTRA_OPEN_ROUTE)
         enableEdgeToEdge()
         setContent {
