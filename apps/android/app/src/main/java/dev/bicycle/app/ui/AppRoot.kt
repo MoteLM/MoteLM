@@ -38,8 +38,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bicycle.app.MigrationProgress
 import dev.bicycle.app.ModelStorage
 import dev.bicycle.app.core.OnboardingPrefs
@@ -67,6 +69,11 @@ private sealed interface StorageState {
     data class Failed(val message: String, val dir: String) : StorageState
 }
 
+/** 跨配置变更保留已准备好的模型目录，避免旋转/分屏时重复执行存储准备。 */
+class AppRootViewModel : ViewModel() {
+    var preparedPath: String? = null
+}
+
 /**
  * App root: onboarding gate -> shared-storage preparation -> main shell.
  *
@@ -82,13 +89,19 @@ fun BicycleRoot(
     onRouteHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val rootViewModel: AppRootViewModel = viewModel()
     val onboarding = remember { OnboardingPrefs(context) }
     var completed by remember { mutableStateOf(onboarding.completed) }
     var resumeEpoch by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeEpoch++ }
     val storageGranted = remember(resumeEpoch) { ModelStorage.hasPublicAccess(context) }
     var retryToken by remember { mutableIntStateOf(0) }
-    var storageState by remember { mutableStateOf<StorageState>(StorageState.Checking) }
+    val cachedPath = rootViewModel.preparedPath
+    var storageState by remember {
+        mutableStateOf<StorageState>(
+            if (cachedPath != null) StorageState.Ready(cachedPath) else StorageState.Checking,
+        )
+    }
     val migrationProgress = remember { MutableStateFlow<MigrationProgress?>(null) }
     val progress by migrationProgress.collectAsStateWithLifecycle()
 
@@ -108,8 +121,19 @@ fun BicycleRoot(
     val shouldPrepare = completed && storageGranted
     LaunchedEffect(shouldPrepare, retryToken) {
         if (!shouldPrepare) {
+            rootViewModel.preparedPath = null
             migrationProgress.value = null
             storageState = StorageState.Checking
+            return@LaunchedEffect
+        }
+        val expectedDir = ModelStorage.publicDir(context).absolutePath
+        if (retryToken == 0 &&
+            rootViewModel.preparedPath == expectedDir &&
+            ModelStorage.isReady(context)
+        ) {
+            // 配置变更（旋转/分屏）后复用上次成功准备结果，不重复扫描模型目录。
+            migrationProgress.value = null
+            storageState = StorageState.Ready(expectedDir)
             return@LaunchedEffect
         }
         migrationProgress.value = null
@@ -133,11 +157,13 @@ fun BicycleRoot(
         }
         migrationProgress.value = null
         storageState = if (prepared.ready) {
+            rootViewModel.preparedPath = prepared.dir.absolutePath
             if (prepared.migratedEntries > 0) {
                 AppLog.info("存储", "已迁移 ${prepared.migratedEntries} 个旧模型条目到 ${prepared.dir.absolutePath}")
             }
             StorageState.Ready(prepared.dir.absolutePath)
         } else {
+            rootViewModel.preparedPath = null
             AppLog.warn("存储", "模型存储未就绪：${prepared.error}")
             StorageState.Failed(prepared.error, prepared.dir.absolutePath)
         }
