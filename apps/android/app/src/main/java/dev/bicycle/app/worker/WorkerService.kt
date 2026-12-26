@@ -921,6 +921,10 @@ class WorkerService : Service() {
      * because `activeModel` crosses Binder.
      */
     private fun refreshNotification() {
+        // Rust 会话首次配对成功后会把明文令牌写入私有文件；这里及时迁移进 Keystore 加密存储。
+        if (store.importTokenFileIfPresent()) {
+            AppLog.info(TAG, "设备令牌已加密保存")
+        }
         val status = sessionStatus()
         // Connected: no need to keep browsing for the router.
         if (status?.online == true && discovery != null) mainHandler.post { stopDiscovery() }
