@@ -231,6 +231,10 @@ mod tests {
             .parse()
             .expect("HTTP listen address must parse");
         assert_eq!(listen, "[::1]:9000".parse::<SocketAddr>().unwrap());
+        assert_eq!(
+            crate::control::nodes::discovery::advertise_host(&config),
+            "[::1]"
+        );
     }
 
     #[test]
