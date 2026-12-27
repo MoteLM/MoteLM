@@ -56,12 +56,18 @@ jobs:
           - name: macOS
             platform: macos
             os: macos-latest
+            router_target: aarch64-apple-darwin
+            router_ext: ""
           - name: Linux
             platform: linux
             os: ubuntu-latest
+            router_target: x86_64-unknown-linux-gnu
+            router_ext: ""
           - name: Windows
             platform: windows
             os: windows-latest
+            router_target: x86_64-pc-windows-msvc
+            router_ext: ".exe"
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
@@ -262,8 +268,16 @@ jobs:
           set -euo pipefail
           rm -f "${RUNNER_TEMP}/AuthKey_"*.p8
 
-      - name: 整理桌面端发布产物
+      - name: 构建无界面 bicycle-router 二进制（headless）
         shell: bash
+        run: cargo build --release -p bicycle-router --no-default-features
+
+      - name: 整理桌面端发布产物
+        id: collect_assets
+        shell: bash
+        env:
+          ROUTER_TARGET: ${{ matrix.router_target }}
+          ROUTER_EXT: ${{ matrix.router_ext }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -305,7 +319,118 @@ jobs:
           for file in "${patterns[@]}"; do
             cp -v "${file}" release-assets/
           done
+
+          host_target="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          if [ "${host_target}" != "${ROUTER_TARGET}" ]; then
+            echo "::error::当前构建主机目标 (${host_target}) 与预期归档目标 (${ROUTER_TARGET}) 不一致。"
+            exit 1
+          fi
+
+          version="$(cargo metadata --no-deps --format-version 1 | node -e "const m = JSON.parse(require('fs').readFileSync(0, 'utf8')); const p = m.packages.find((x) => x.name === 'bicycle-router'); if (!p || !p.version) process.exit(1); process.stdout.write(p.version);" | tr -d '\r\n')"
+          if [ -z "${version}" ]; then
+            echo "::error::无法从 cargo metadata 解析 bicycle-router 版本号。"
+            exit 1
+          fi
+
+          router_bin="target/release/bicycle-router${ROUTER_EXT}"
+          if [ ! -f "${router_bin}" ]; then
+            echo "::error::未找到无界面 bicycle-router 二进制产物：${router_bin}"
+            exit 1
+          fi
+
+          router_asset="release-assets/bicycle-router-${version}-${ROUTER_TARGET}${ROUTER_EXT}"
+          cp -v "${router_bin}" "${router_asset}"
+          echo "router_asset=${router_asset}" >> "${GITHUB_OUTPUT}"
           ls -lh release-assets/
+
+      - name: 签名 macOS 无界面 bicycle-router 二进制（可选）
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          ROUTER_ASSET: ${{ steps.collect_assets.outputs.router_asset }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${APPLE_CERTIFICATE}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD}" ]; then
+            if [ -n "${APPLE_CERTIFICATE}" ] \
+              || [ -n "${APPLE_CERTIFICATE_PASSWORD}" ] \
+              || [ -n "${APPLE_SIGNING_IDENTITY}" ]; then
+              echo "::warning::macOS 证书签名 Secrets 配置不完整（需同时配置 APPLE_CERTIFICATE、APPLE_CERTIFICATE_PASSWORD），跳过 bicycle-router 二进制签名。"
+            else
+              echo "::notice::未配置 macOS 证书签名 Secrets，跳过 bicycle-router 二进制签名。"
+            fi
+            exit 0
+          fi
+
+          cert_path="${RUNNER_TEMP}/bicycle-router-cert.p12"
+          keychain_path="${RUNNER_TEMP}/bicycle-router-signing.keychain-db"
+          keychain_pass="$(openssl rand -hex 24)"
+
+          orig_keychains=()
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            line="${line#\"}"
+            line="${line%\"}"
+            if [ -n "${line}" ]; then
+              orig_keychains+=("${line}")
+            fi
+          done < <(security list-keychains -d user)
+
+          cleanup_keychain() {
+            rm -f "${cert_path}"
+            if [ "${#orig_keychains[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${orig_keychains[@]}" || true
+            fi
+            security delete-keychain "${keychain_path}" >/dev/null 2>&1 || rm -f "${keychain_path}"
+          }
+          trap cleanup_keychain EXIT
+
+          rm -f "${cert_path}" "${keychain_path}"
+          printf '%s' "${APPLE_CERTIFICATE}" | tr -d '[:space:]' | base64 --decode > "${cert_path}"
+          chmod 600 "${cert_path}"
+          if [ ! -s "${cert_path}" ]; then
+            echo "::error::解码后的 macOS 证书文件为空，请检查 APPLE_CERTIFICATE。"
+            exit 1
+          fi
+
+          security create-keychain -p "${keychain_pass}" "${keychain_path}"
+          security set-keychain-settings -lut 21600 "${keychain_path}"
+          security unlock-keychain -p "${keychain_pass}" "${keychain_path}"
+          security import "${cert_path}" \
+            -P "${APPLE_CERTIFICATE_PASSWORD}" \
+            -A -t cert -f pkcs12 \
+            -k "${keychain_path}"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${keychain_pass}" "${keychain_path}"
+          if [ "${#orig_keychains[@]}" -gt 0 ]; then
+            security list-keychains -d user -s "${keychain_path}" "${orig_keychains[@]}"
+          else
+            security list-keychains -d user -s "${keychain_path}"
+          fi
+
+          signing_identity="${APPLE_SIGNING_IDENTITY:-}"
+          if [ -z "${signing_identity}" ]; then
+            identities="$(security find-identity -v -p codesigning "${keychain_path}")"
+            signing_identity="$(printf '%s\n' "${identities}" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+            if [ -z "${signing_identity}" ]; then
+              signing_identity="$(printf '%s\n' "${identities}" | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*[0-9A-Fa-f][0-9A-Fa-f]*[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+            fi
+          fi
+
+          if [ -z "${signing_identity}" ]; then
+            echo "::error::未在临时钥匙串中找到可用的 macOS 代码签名证书。"
+            exit 1
+          fi
+
+          echo "正在签名 headless bicycle-router 二进制：${ROUTER_ASSET}"
+          codesign --force --options runtime --timestamp \
+            --keychain "${keychain_path}" \
+            --sign "${signing_identity}" \
+            "${ROUTER_ASSET}"
+          codesign --verify --strict --verbose=2 "${ROUTER_ASSET}"
 
       - name: 上传桌面端发布产物
         uses: actions/upload-artifact@v7
