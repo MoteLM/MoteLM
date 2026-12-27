@@ -6,19 +6,23 @@
 
 use std::{
     net::SocketAddr,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context as TaskContext, Poll, ready},
     time::Duration,
 };
 
 use anyhow::Context;
-use bicycle_protocol::tls::{TlsIdentity, install_crypto_provider};
+use bicycle_protocol::{tls::{TlsIdentity, install_crypto_provider}, version::PROTOCOL_VERSION};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
     server::conn::auto::Builder as HttpBuilder,
     service::TowerToHyperService,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_rustls::TlsAcceptor;
+use tokio_stream::wrappers::TcpListenerStream;
 
 use crate::{
     api::build_router,
@@ -38,8 +42,97 @@ use crate::{
     state::AppState,
 };
 
+/// Runtime addresses resolved after binding the router's listeners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundAddrs {
+    /// Actual HTTP API socket address (OS-assigned port when configured as `0`).
+    pub http: SocketAddr,
+    /// Actual worker gRPC socket address (OS-assigned port when configured as `0`).
+    pub worker: SocketAddr,
+}
+
+/// Incoming TCP stream adapter that enables `TCP_NODELAY` on every accepted
+/// socket so small gRPC frames are not delayed by Nagle's algorithm when using
+/// `tonic::transport::Server::serve_with_incoming`.
+struct TcpNodelayIncoming {
+    inner: TcpListenerStream,
+}
+
+impl TcpNodelayIncoming {
+    fn new(listener: tokio::net::TcpListener) -> Self {
+        Self {
+            inner: TcpListenerStream::new(listener),
+        }
+    }
+}
+
+impl tokio_stream::Stream for TcpNodelayIncoming {
+    type Item = std::io::Result<tokio::net::TcpStream>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
+        let item = ready!(Pin::new(&mut self.inner).poll_next(cx));
+        Poll::Ready(item.map(|res| {
+            res.map(|stream| {
+                if let Err(err) = stream.set_nodelay(true) {
+                    tracing::warn!(%err, "failed to set TCP_NODELAY on worker connection");
+                }
+                stream
+            })
+        }))
+    }
+}
+
+/// Single-line machine-readable readiness payload emitted on `stdout` by
+/// the standalone `bicycle-router` binary for headless / desktop Sidecar
+/// integration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadyEvent {
+    pub event: String,
+    pub host: String,
+    pub port: u16,
+    pub version: String,
+    pub protocol_version: u32,
+}
+
+impl ReadyEvent {
+    pub const EVENT_READY: &'static str = "ready";
+
+    /// Build a readiness payload from the bound HTTP listener address.
+    pub fn from_addr(addr: SocketAddr) -> Self {
+        Self {
+            event: Self::EVENT_READY.to_owned(),
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+
+    /// Serialize as a single compact JSON line (no trailing newline).
+    pub fn to_json_line(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+
+    /// Write a single JSON line followed by `\n` and immediately flush.
+    pub fn write_line<W: std::io::Write>(&self, mut writer: W) -> anyhow::Result<()> {
+        let line = self.to_json_line().context("serialize ready event")?;
+        writeln!(writer, "{line}").context("write ready event")?;
+        writer.flush().context("flush ready event")?;
+        Ok(())
+    }
+}
+
 /// Start every router service. Runs until the HTTP listener fails.
 pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
+    run_with_ready(config, |_| Ok(())).await
+}
+
+/// Start every router service, invoking `on_ready` with the actual bound
+/// addresses once the HTTP listener is ready to serve.
+pub async fn run_with_ready<F>(mut config: RouterConfig, on_ready: F) -> anyhow::Result<()>
+where
+    F: FnOnce(BoundAddrs) -> anyhow::Result<()>,
+{
     tokio::fs::create_dir_all(&config.data_dir)
         .await
         .context("create data dir")?;
@@ -89,6 +182,47 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
         .set_cert_fingerprint(tls_fingerprint.clone())
         .context("save certificate fingerprint")?;
     tracing::info!(fingerprint = %tls_identity.fingerprint, tls = config.tls, "TLS identity ready");
+
+    let sessions = Arc::new(
+        SessionStore::open(config.data_dir.join(DB_FILE))
+            .await
+            .context("open session history")?,
+    );
+    let kb = Arc::new(
+        bicycle_kb::KbStore::open(config.data_dir.join(bicycle_kb::DB_FILE))
+            .await
+            .context("open knowledge base")?,
+    );
+
+    // Bind listeners before constructing advertised info, model pull URLs and
+    // AppState so ephemeral port `0` resolves to the OS-assigned port everywhere.
+    if config.port != 0 && config.port == config.worker_port {
+        anyhow::bail!(
+            "HTTP port and worker_port must differ when non-zero (both are {})",
+            config.port
+        );
+    }
+    let http_bind_addr: SocketAddr = format!("{}:{}", config.bind, config.port)
+        .parse()
+        .context("invalid bind address")?;
+    let http_listener = tokio::net::TcpListener::bind(http_bind_addr)
+        .await
+        .context("bind listener")?;
+    let http_addr = http_listener
+        .local_addr()
+        .context("read listener local address")?;
+    config.port = http_addr.port();
+
+    let worker_bind_addr: SocketAddr = format!("{}:{}", config.bind, config.worker_port)
+        .parse()
+        .context("invalid worker address")?;
+    let worker_listener = tokio::net::TcpListener::bind(worker_bind_addr)
+        .await
+        .with_context(|| format!("bind worker listener on {worker_bind_addr}"))?;
+    let worker_addr = worker_listener
+        .local_addr()
+        .context("read worker listener local address")?;
+    config.worker_port = worker_addr.port();
 
     // Clone the identity out of the lock: a MutexGuard held across an await
     // makes the whole future non-Send, which breaks the Tauri runtime spawn.
@@ -157,9 +291,6 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
             Duration::from_secs(config.pairing.approval_timeout_secs.max(5)),
         );
     let workers = worker_link.connections.clone();
-    let worker_addr: SocketAddr = format!("{}:{}", config.bind, config.worker_port)
-        .parse()
-        .context("invalid worker address")?;
     let worker_server = worker_link.into_server();
     let tls_identity = config.tls.then_some(tls_identity);
     tokio::spawn(async move {
@@ -177,7 +308,11 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
                 }
             };
         }
-        if let Err(err) = builder.add_service(worker_server).serve(worker_addr).await {
+        if let Err(err) = builder
+            .add_service(worker_server)
+            .serve_with_incoming(TcpNodelayIncoming::new(worker_listener))
+            .await
+        {
             tracing::error!(%err, "worker link stopped");
         }
     });
@@ -201,19 +336,6 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
         );
     }
 
-    let addr: SocketAddr = format!("{}:{}", config.bind, config.port)
-        .parse()
-        .context("invalid bind address")?;
-    let sessions = Arc::new(
-        SessionStore::open(config.data_dir.join(DB_FILE))
-            .await
-            .context("open session history")?,
-    );
-    let kb = Arc::new(
-        bicycle_kb::KbStore::open(config.data_dir.join(bicycle_kb::DB_FILE))
-            .await
-            .context("open knowledge base")?,
-    );
     workers.load_sampling_patches(config.data_dir.join("device-sampling.json"));
     let state = AppState {
         config: Arc::new(config),
@@ -303,15 +425,16 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
 
     let app = build_router(state);
 
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .context("bind listener")?;
     tracing::info!(
-        %addr,
+        addr = %http_addr,
         tls = http_tls_identity.is_some(),
         "router listening (http)"
     );
-    serve_http(app, listener, http_tls_identity).await
+    on_ready(BoundAddrs {
+        http: http_addr,
+        worker: worker_addr,
+    })?;
+    serve_http(app, http_listener, http_tls_identity).await
 }
 
 /// Serve the HTTP API on `listener`, over TLS when an identity is given.
@@ -346,5 +469,55 @@ pub async fn serve_http(
                 tracing::debug!(%peer, %err, "HTTP TLS connection ended");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_event_serializes_single_line_json_for_ipv4() {
+        let addr: SocketAddr = "127.0.0.1:43210".parse().unwrap();
+        let event = ReadyEvent::from_addr(addr);
+        let line = event.to_json_line().unwrap();
+        assert!(!line.contains('\n'), "ready JSON must be a single line");
+
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let obj = value.as_object().unwrap();
+        assert_eq!(obj.len(), 5);
+        assert_eq!(obj["event"], "ready");
+        assert_eq!(obj["host"], "127.0.0.1");
+        assert_eq!(obj["port"], 43210);
+        assert_eq!(obj["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(obj["protocol_version"], PROTOCOL_VERSION);
+
+        let mut buf = Vec::new();
+        event.write_line(&mut buf).unwrap();
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(output, format!("{line}\n"));
+    }
+
+    #[test]
+    fn ready_event_uses_bare_ipv6_host() {
+        let addr: SocketAddr = "[::1]:45678".parse().unwrap();
+        let event = ReadyEvent::from_addr(addr);
+        assert_eq!(event.event, "ready");
+        assert_eq!(event.host, "::1");
+        assert_eq!(event.port, 45678);
+        assert_eq!(event.protocol_version, PROTOCOL_VERSION);
+    }
+
+    #[tokio::test]
+    async fn tcp_nodelay_incoming_enables_nodelay_on_accepted_streams() {
+        use tokio_stream::StreamExt as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut incoming = TcpNodelayIncoming::new(listener);
+
+        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let accepted = incoming.next().await.unwrap().unwrap();
+        assert!(accepted.nodelay().unwrap());
     }
 }

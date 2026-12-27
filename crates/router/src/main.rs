@@ -9,5 +9,8 @@ async fn main() -> anyhow::Result<()> {
     // Keep the guard alive for the whole run so buffered log lines are flushed.
     let _log_guard = logging::init(&config.log).context("init tracing")?;
 
-    server::run(config).await
+    server::run_with_ready(config, |bound| {
+        server::ReadyEvent::from_addr(bound.http).write_line(std::io::stdout().lock())
+    })
+    .await
 }
