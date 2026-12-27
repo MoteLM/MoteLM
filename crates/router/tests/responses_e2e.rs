@@ -136,6 +136,7 @@ async fn fixture_with_engine(name: &str, engine: Box<dyn Engine>) -> Fixture {
         workers: connections.clone(),
         scheduler: scheduler.clone(),
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions,
         kb: std::sync::Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),

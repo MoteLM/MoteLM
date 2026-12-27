@@ -127,6 +127,7 @@ async fn fixture(name: &str) -> Fixture {
         workers: connections,
         scheduler: scheduler.clone(),
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions: sessions.clone(),
         kb: Arc::new(

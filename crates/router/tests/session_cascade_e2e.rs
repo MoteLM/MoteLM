@@ -200,6 +200,7 @@ async fn fixture(name: &str, replies: &[&str]) -> (Router, String, String, PathB
         workers: connections,
         scheduler,
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions,
         runtimes: Default::default(),

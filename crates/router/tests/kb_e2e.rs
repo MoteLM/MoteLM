@@ -163,6 +163,7 @@ async fn fixture_with_kb_config(
         workers: connections,
         scheduler,
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),

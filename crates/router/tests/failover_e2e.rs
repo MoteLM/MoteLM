@@ -143,6 +143,7 @@ async fn retries_on_another_worker_when_the_first_fails_before_tokens() {
         workers: connections.clone(),
         scheduler,
         pairing,
+        control_token: None,
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         kb: std::sync::Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
