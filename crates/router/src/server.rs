@@ -8,9 +8,9 @@ use std::{
     future::Future,
     net::SocketAddr,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     task::{Context as TaskContext, Poll, ready},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
@@ -125,6 +125,11 @@ impl ReadyEvent {
     }
 }
 
+/// Maximum time spent draining active HTTP/gRPC connections during graceful
+/// shutdown before aborting remaining long-lived streams (such as open SSE
+/// subscriptions).
+pub const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Runtime-only launch options that are never persisted to `config.toml` or
 /// `pairing.json`.
 #[derive(Debug, Clone, Default)]
@@ -135,6 +140,8 @@ pub struct RunOptions {
     /// Optional shutdown signal triggering graceful teardown of the HTTP
     /// listener, worker gRPC listener, and background tasks.
     pub shutdown: Option<ShutdownSignal>,
+    /// Optional override for [`GRACEFUL_SHUTDOWN_TIMEOUT`].
+    pub graceful_shutdown_timeout: Option<Duration>,
 }
 
 struct BackgroundTasks {
@@ -146,7 +153,7 @@ struct BackgroundTasks {
 }
 
 impl BackgroundTasks {
-    async fn shutdown(mut self, wait_grpc: bool) {
+    async fn shutdown(mut self, grpc_timeout: Duration, shutdown: Option<ShutdownSignal>) {
         #[cfg(feature = "local-embeddings")]
         {
             if let Some(handle) = self.warmup.take() {
@@ -159,19 +166,25 @@ impl BackgroundTasks {
             }
         }
         if let Some(mut handle) = self.worker_grpc.take() {
-            if wait_grpc {
-                let abort = handle.abort_handle();
-                if tokio::time::timeout(Duration::from_secs(2), &mut handle)
-                    .await
-                    .is_err()
-                {
-                    tracing::debug!("worker gRPC shutdown timed out; aborting");
-                    abort.abort();
-                    let _ = handle.await;
-                }
-            } else {
+            if grpc_timeout.is_zero() {
                 handle.abort();
                 let _ = handle.await;
+            } else {
+                let abort = handle.abort_handle();
+                tokio::select! {
+                    biased;
+                    () = wait_for_force_shutdown(shutdown) => {
+                        tracing::debug!("worker gRPC shutdown aborted by forced signal");
+                        abort.abort();
+                        let _ = handle.await;
+                    }
+                    _ = &mut handle => {}
+                    () = tokio::time::sleep(grpc_timeout) => {
+                        tracing::debug!("worker gRPC shutdown timed out; aborting");
+                        abort.abort();
+                        let _ = handle.await;
+                    }
+                }
             }
         }
     }
@@ -194,13 +207,30 @@ impl Drop for BackgroundTasks {
     }
 }
 
-async fn wait_for_shutdown(signal: Option<ShutdownSignal>, log_reason: bool) {
+async fn wait_for_shutdown(
+    signal: Option<ShutdownSignal>,
+    log_reason: bool,
+    drain_started: Option<Arc<OnceLock<Instant>>>,
+) {
     match signal {
         Some(signal) => {
             let reason = signal.wait().await;
+            if let Some(started) = drain_started {
+                let _ = started.set(Instant::now());
+            }
             if log_reason {
                 tracing::info!(%reason, "shutting down router");
             }
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
+async fn wait_for_force_shutdown(signal: Option<ShutdownSignal>) {
+    match signal {
+        Some(signal) => {
+            let reason = signal.wait_force().await;
+            tracing::debug!(%reason, "forced shutdown triggered");
         }
         None => std::future::pending::<()>().await,
     }
@@ -412,7 +442,7 @@ where
             .add_service(worker_server)
             .serve_with_incoming_shutdown(
                 TcpNodelayIncoming::new(worker_listener),
-                wait_for_shutdown(grpc_shutdown, false),
+                wait_for_shutdown(grpc_shutdown, false, None),
             )
             .await
         {
@@ -543,11 +573,20 @@ where
         warmup: warmup_task,
     };
 
+    let drain_timeout = options
+        .graceful_shutdown_timeout
+        .unwrap_or(GRACEFUL_SHUTDOWN_TIMEOUT);
+
     let app = build_router(state);
 
     if let Some(reason) = shutdown.as_ref().and_then(ShutdownSignal::reason) {
         tracing::info!(%reason, "shutdown requested before server became ready");
-        background_tasks.shutdown(true).await;
+        let grpc_timeout = if shutdown.as_ref().is_some_and(ShutdownSignal::is_forced) {
+            Duration::ZERO
+        } else {
+            drain_timeout
+        };
+        background_tasks.shutdown(grpc_timeout, shutdown).await;
         return Ok(());
     }
 
@@ -560,14 +599,26 @@ where
         http: http_addr,
         worker: worker_addr,
     })?;
-    let result = serve_http_with_shutdown(
+    let drain_started = Arc::new(OnceLock::new());
+    let result = serve_http_with_bounded_shutdown(
         app,
         http_listener,
         http_tls_identity,
-        wait_for_shutdown(shutdown, true),
+        wait_for_shutdown(shutdown.clone(), true, Some(drain_started.clone())),
+        wait_for_force_shutdown(shutdown.clone()),
+        drain_timeout,
     )
     .await;
-    background_tasks.shutdown(result.is_ok()).await;
+    let grpc_timeout = if result.is_err()
+        || shutdown.as_ref().is_some_and(ShutdownSignal::is_forced)
+    {
+        Duration::ZERO
+    } else if let Some(started) = drain_started.get() {
+        drain_timeout.saturating_sub(started.elapsed())
+    } else {
+        Duration::ZERO
+    };
+    background_tasks.shutdown(grpc_timeout, shutdown).await;
     result
 }
 
@@ -585,9 +636,9 @@ pub async fn serve_http(
 
 /// Serve the HTTP API on `listener` until `shutdown` resolves.
 ///
-/// Plain HTTP delegates directly to `axum::serve(...).with_graceful_shutdown`.
-/// TLS stops accepting new connections when `shutdown` completes and waits
-/// briefly for active connections to finish before aborting them.
+/// Both plain HTTP and TLS stop accepting new connections when `shutdown`
+/// completes and allow up to [`GRACEFUL_SHUTDOWN_TIMEOUT`] for active
+/// connections to finish before aborting remaining long-lived streams.
 pub async fn serve_http_with_shutdown<F>(
     app: axum::Router,
     listener: tokio::net::TcpListener,
@@ -597,51 +648,166 @@ pub async fn serve_http_with_shutdown<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let Some(identity) = tls else {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await
-            .context("serve")?;
-        return Ok(());
+    serve_http_with_bounded_shutdown(
+        app,
+        listener,
+        tls,
+        shutdown,
+        std::future::pending(),
+        GRACEFUL_SHUTDOWN_TIMEOUT,
+    )
+    .await
+}
+
+/// Serve the HTTP API on `listener` with a bounded graceful drain timeout and
+/// an optional forced-shutdown signal that aborts active connections immediately.
+pub async fn serve_http_with_bounded_shutdown<F, G>(
+    app: axum::Router,
+    listener: tokio::net::TcpListener,
+    tls: Option<TlsIdentity>,
+    shutdown: F,
+    force_shutdown: G,
+    drain_timeout: Duration,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+    G: Future<Output = ()> + Send + 'static,
+{
+    let acceptor = match tls {
+        Some(identity) => Some(TlsAcceptor::from(Arc::new(
+            identity.http_server_config().context("HTTP TLS config")?,
+        ))),
+        None => None,
     };
-    let acceptor = TlsAcceptor::from(std::sync::Arc::new(
-        identity.http_server_config().context("HTTP TLS config")?,
-    ));
+    let (graceful_tx, graceful_rx) = tokio::sync::watch::channel(false);
     let mut connections = tokio::task::JoinSet::new();
+    let mut forced = false;
     tokio::pin!(shutdown);
+    tokio::pin!(force_shutdown);
+
     loop {
-        while connections.try_join_next().is_some() {}
         let (stream, peer) = tokio::select! {
             biased;
+            () = &mut force_shutdown => {
+                forced = true;
+                break;
+            }
             () = &mut shutdown => break,
-            accepted = listener.accept() => accepted.context("accept")?,
+            Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+            accepted = listener.accept() => match accepted {
+                Ok(conn) => conn,
+                Err(err) if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::ConnectionReset
+                ) => continue,
+                Err(err) => {
+                    tracing::warn!(%err, "HTTP accept error; backing off briefly");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
         };
+        if let Err(err) = stream.set_nodelay(true) {
+            tracing::debug!(%peer, %err, "failed to set TCP_NODELAY on HTTP connection");
+        }
         let acceptor = acceptor.clone();
         let app = app.clone();
+        let mut conn_shutdown = graceful_rx.clone();
         connections.spawn(async move {
-            let Ok(stream) = acceptor.accept(stream).await else {
-                return;
-            };
-            let service = TowerToHyperService::new(app);
-            if let Err(err) = HttpBuilder::new(TokioExecutor::new())
-                .serve_connection_with_upgrades(TokioIo::new(stream), service)
-                .await
-            {
-                tracing::debug!(%peer, %err, "HTTP TLS connection ended");
+            match acceptor {
+                Some(acceptor) => {
+                    let tls_stream = tokio::select! {
+                        biased;
+                        _ = conn_shutdown.wait_for(|&shutting_down| shutting_down) => return,
+                        accepted = acceptor.accept(stream) => match accepted {
+                            Ok(tls_stream) => tls_stream,
+                            Err(_) => return,
+                        },
+                    };
+                    serve_connection(tls_stream, app, conn_shutdown, peer).await;
+                }
+                None => {
+                    serve_connection(stream, app, conn_shutdown, peer).await;
+                }
             }
         });
     }
+
     drop(listener);
-    if tokio::time::timeout(Duration::from_secs(5), async {
-        while connections.join_next().await.is_some() {}
-    })
-    .await
-    .is_err()
-    {
-        tracing::debug!("HTTP TLS graceful shutdown timed out; aborting active connections");
-        connections.abort_all();
+    let _ = graceful_tx.send(true);
+
+    if forced {
+        if !connections.is_empty() {
+            tracing::warn!(
+                active = connections.len(),
+                "forced shutdown requested; aborting active HTTP connections"
+            );
+            connections.abort_all();
+            while connections.join_next().await.is_some() {}
+        }
+        return Ok(());
+    }
+
+    if !connections.is_empty() {
+        let active = connections.len();
+        tokio::select! {
+            biased;
+            () = &mut force_shutdown => {
+                tracing::warn!(
+                    active = connections.len(),
+                    "forced shutdown during drain; aborting active HTTP connections"
+                );
+                connections.abort_all();
+                while connections.join_next().await.is_some() {}
+            }
+            () = async {
+                while connections.join_next().await.is_some() {}
+            } => {}
+            () = tokio::time::sleep(drain_timeout) => {
+                tracing::warn!(
+                    active = connections.len(),
+                    initial_active = active,
+                    timeout_ms = drain_timeout.as_millis() as u64,
+                    "HTTP graceful shutdown timed out; aborting remaining connections"
+                );
+                connections.abort_all();
+                while connections.join_next().await.is_some() {}
+            }
+        }
     }
     Ok(())
+}
+
+async fn serve_connection<I>(
+    io: I,
+    app: axum::Router,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    peer: SocketAddr,
+) where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let service = TowerToHyperService::new(app);
+    let builder = HttpBuilder::new(TokioExecutor::new());
+    let conn = builder.serve_connection_with_upgrades(TokioIo::new(io), service);
+    tokio::pin!(conn);
+
+    let result = tokio::select! {
+        biased;
+        res = conn.as_mut() => Some(res),
+        _ = shutdown.wait_for(|&shutting_down| shutting_down) => None,
+    };
+    let result = match result {
+        Some(res) => res,
+        None => {
+            conn.as_mut().graceful_shutdown();
+            conn.await
+        }
+    };
+    if let Err(err) = result {
+        tracing::debug!(%peer, %err, "HTTP connection ended");
+    }
 }
 
 #[cfg(test)]
@@ -691,5 +857,183 @@ mod tests {
         let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
         let accepted = incoming.next().await.unwrap().unwrap();
         assert!(accepted.nodelay().unwrap());
+    }
+
+    #[tokio::test]
+    async fn serve_http_with_bounded_shutdown_aborts_open_sse_after_drain_timeout() {
+        use std::convert::Infallible;
+
+        use axum::{
+            Router,
+            response::sse::{Event, Sse},
+            routing::get,
+        };
+
+        let app = Router::new().route(
+            "/events",
+            get(|| async { Sse::new(tokio_stream::pending::<Result<Event, Infallible>>()) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (controller, signal) = crate::shutdown::ShutdownController::new();
+        let drain_timeout = Duration::from_millis(250);
+
+        let server = tokio::spawn(serve_http_with_bounded_shutdown(
+            app,
+            listener,
+            None,
+            wait_for_shutdown(Some(signal.clone()), false, None),
+            wait_for_force_shutdown(Some(signal)),
+            drain_timeout,
+        ));
+
+        let client = reqwest::Client::new();
+        let mut resp = client
+            .get(format!("http://{addr}/events"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+        let started = Instant::now();
+        controller.trigger(crate::shutdown::ShutdownReason::StdinEof);
+
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("server must finish within bounded drain timeout")
+            .unwrap()
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(150),
+            "expected server to wait for drain timeout before aborting, got {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "expected server to exit promptly after drain timeout, got {elapsed:?}"
+        );
+
+        let chunk = tokio::time::timeout(Duration::from_secs(2), resp.chunk())
+            .await
+            .expect("SSE stream must close once server aborts connection");
+        assert!(
+            matches!(chunk, Ok(None) | Err(_)),
+            "expected SSE stream to terminate, got {chunk:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_http_with_bounded_shutdown_aborts_immediately_on_force_shutdown() {
+        use std::convert::Infallible;
+
+        use axum::{
+            Router,
+            response::sse::{Event, Sse},
+            routing::get,
+        };
+
+        let app = Router::new().route(
+            "/events",
+            get(|| async { Sse::new(tokio_stream::pending::<Result<Event, Infallible>>()) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (controller, signal) = crate::shutdown::ShutdownController::new();
+
+        let server = tokio::spawn(serve_http_with_bounded_shutdown(
+            app,
+            listener,
+            None,
+            wait_for_shutdown(Some(signal.clone()), false, None),
+            wait_for_force_shutdown(Some(signal)),
+            Duration::from_secs(30),
+        ));
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!("http://{addr}/events"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+        controller.trigger(crate::shutdown::ShutdownReason::Signal("SIGTERM"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let forced_at = Instant::now();
+        controller.trigger_force(crate::shutdown::ShutdownReason::Signal("SIGINT"));
+
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("forced shutdown must abort drain immediately")
+            .unwrap()
+            .unwrap();
+        assert!(
+            forced_at.elapsed() < Duration::from_secs(2),
+            "forced shutdown took too long: {:?}",
+            forced_at.elapsed()
+        );
+        drop(resp);
+    }
+
+    #[tokio::test]
+    async fn serve_http_with_bounded_shutdown_drains_inflight_short_request_before_exit() {
+        use axum::{Router, routing::get};
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let entered_tx = Arc::new(tokio::sync::Mutex::new(Some(entered_tx)));
+        let app = Router::new().route(
+            "/slow",
+            get(move || {
+                let entered_tx = entered_tx.clone();
+                async move {
+                    if let Some(tx) = entered_tx.lock().await.take() {
+                        let _ = tx.send(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    "completed"
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (controller, signal) = crate::shutdown::ShutdownController::new();
+
+        let server = tokio::spawn(serve_http_with_bounded_shutdown(
+            app,
+            listener,
+            None,
+            wait_for_shutdown(Some(signal.clone()), false, None),
+            wait_for_force_shutdown(Some(signal)),
+            Duration::from_secs(3),
+        ));
+
+        let client = reqwest::Client::new();
+        let req_task = tokio::spawn(async move {
+            client
+                .get(format!("http://{addr}/slow"))
+                .send()
+                .await
+                .unwrap()
+        });
+
+        entered_rx.await.unwrap();
+        let started = Instant::now();
+        controller.trigger(crate::shutdown::ShutdownReason::StdinEof);
+
+        let resp = req_task.await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(resp.text().await.unwrap(), "completed");
+
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("server must exit after draining in-flight short request")
+            .unwrap()
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "server should exit promptly once short request completes, got {:?}",
+            started.elapsed()
+        );
     }
 }

@@ -517,6 +517,174 @@ async fn sigterm_exits_cleanly_even_with_open_stdin_eof_watcher() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn exit_on_stdin_eof_exits_within_drain_timeout_with_open_sse_stream() {
+    let dir = temp_dir("stdin-eof-open-sse");
+    write_minimal_config(&dir);
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bicycle-router"));
+    cmd.env_remove(CONTROL_TOKEN_ENV)
+        .args([
+            "--bind",
+            "127.0.0.1:0",
+            "--data-dir",
+            dir.to_str().unwrap(),
+            "--exit-on-stdin-eof",
+        ])
+        .stdin(Stdio::piped());
+
+    let (mut child, first_line_handle, stdout_handle, stderr_handle) =
+        spawn_router_with_piped_stdout(cmd);
+    let stdin = child.0.stdin.take().expect("piped stdin");
+    let (ready, _) = read_ready(first_line_handle);
+    let pairing_token = read_pairing_token(&dir);
+
+    let client = reqwest::Client::new();
+    let sse_resp = client
+        .get(format!(
+            "http://127.0.0.1:{}/control/downloads/events",
+            ready.port
+        ))
+        .bearer_auth(&pairing_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), reqwest::StatusCode::OK);
+    let content_type = sse_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "expected text/event-stream content-type, got {content_type:?}"
+    );
+
+    assert!(
+        child.0.try_wait().unwrap().is_none(),
+        "router must stay running while stdin is open and SSE stream is active"
+    );
+
+    let shutdown_start = Instant::now();
+    drop(stdin);
+    let status = wait_for_exit(&mut child.0, Duration::from_secs(10));
+    let elapsed = shutdown_start.elapsed();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "expected clean exit code 0 when stdin closes with open SSE stream"
+    );
+    assert!(
+        elapsed < Duration::from_secs(8),
+        "expected bounded drain exit within 8s, took {elapsed:?}"
+    );
+
+    let extra_stdout = stdout_handle.join().unwrap();
+    let _stderr = stderr_handle.join().unwrap();
+    assert!(
+        extra_stdout.is_empty(),
+        "unexpected stdout after ready JSON: {extra_stdout:?}"
+    );
+
+    drop(sse_resp);
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn second_sigterm_aborts_drain_immediately_with_open_sse_stream() {
+    let dir = temp_dir("second-sigterm-sse");
+    write_minimal_config(&dir);
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bicycle-router"));
+    cmd.env_remove(CONTROL_TOKEN_ENV)
+        .args([
+            "--bind",
+            "127.0.0.1:0",
+            "--data-dir",
+            dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null());
+
+    let (mut child, first_line_handle, stdout_handle, stderr_handle) =
+        spawn_router_with_piped_stdout(cmd);
+    let (ready, _) = read_ready(first_line_handle);
+    let pairing_token = read_pairing_token(&dir);
+
+    let client = reqwest::Client::new();
+    let sse_resp = client
+        .get(format!(
+            "http://127.0.0.1:{}/control/downloads/events",
+            ready.port
+        ))
+        .bearer_auth(&pairing_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), reqwest::StatusCode::OK);
+    let content_type = sse_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "expected text/event-stream content-type, got {content_type:?}"
+    );
+
+    let rc = unsafe { libc::kill(child.0.id() as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(rc, 0, "failed to send first SIGTERM to bicycle-router");
+
+    // Wait until the listener stops accepting new connections so we know the
+    // first SIGTERM has been handled and the router is inside its drain window
+    // (avoids OS signal coalescing).
+    let connect_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match tokio::net::TcpStream::connect(("127.0.0.1", ready.port)).await {
+            Err(_) => break,
+            Ok(stream) => drop(stream),
+        }
+        assert!(
+            Instant::now() < connect_deadline,
+            "listener did not stop accepting connections after first SIGTERM"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert!(
+        child.0.try_wait().unwrap().is_none(),
+        "router should still be draining while SSE stream is held open"
+    );
+
+    let second_signal_at = Instant::now();
+    let rc = unsafe { libc::kill(child.0.id() as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(rc, 0, "failed to send second SIGTERM to bicycle-router");
+
+    let status = wait_for_exit(&mut child.0, Duration::from_secs(5));
+    let elapsed = second_signal_at.elapsed();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "expected clean exit code 0 on second SIGTERM"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "expected second SIGTERM to abort drain promptly, took {elapsed:?}"
+    );
+
+    let extra_stdout = stdout_handle.join().unwrap();
+    let _stderr = stderr_handle.join().unwrap();
+    assert!(
+        extra_stdout.is_empty(),
+        "unexpected stdout after ready JSON: {extra_stdout:?}"
+    );
+
+    drop(sse_resp);
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn cli_rejects_zero_parent_pid_without_ready_json() {
     let dir = temp_dir("zero-parent-pid");

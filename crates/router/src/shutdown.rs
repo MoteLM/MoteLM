@@ -31,17 +31,19 @@ impl fmt::Display for ShutdownReason {
     }
 }
 
-/// Broadcast handle used to trigger a graceful shutdown once.
+/// Broadcast handle used to trigger a graceful (or forced) shutdown once.
 #[derive(Clone, Debug)]
 pub struct ShutdownController {
     tx: watch::Sender<Option<ShutdownReason>>,
+    force_tx: watch::Sender<Option<ShutdownReason>>,
 }
 
 impl ShutdownController {
     /// Create a controller/signal pair. Only the first trigger reason is kept.
     pub fn new() -> (Self, ShutdownSignal) {
         let (tx, rx) = watch::channel(None);
-        (Self { tx }, ShutdownSignal { rx })
+        let (force_tx, force_rx) = watch::channel(None);
+        (Self { tx, force_tx }, ShutdownSignal { rx, force_rx })
     }
 
     /// Request shutdown with `reason`. Returns `true` if this call recorded the
@@ -60,10 +62,29 @@ impl ShutdownController {
         triggered
     }
 
+    /// Immediately abort graceful draining with `reason`. Also triggers
+    /// graceful shutdown if it has not been triggered yet. Returns `true` if
+    /// this call recorded the first force reason.
+    pub fn trigger_force(&self, reason: ShutdownReason) -> bool {
+        self.trigger(reason);
+        let mut triggered = false;
+        self.force_tx.send_if_modified(|current| {
+            if current.is_none() {
+                *current = Some(reason);
+                triggered = true;
+                true
+            } else {
+                false
+            }
+        });
+        triggered
+    }
+
     /// Subscribe an additional [`ShutdownSignal`] listener.
     pub fn subscribe(&self) -> ShutdownSignal {
         ShutdownSignal {
             rx: self.tx.subscribe(),
+            force_rx: self.force_tx.subscribe(),
         }
     }
 }
@@ -72,6 +93,7 @@ impl ShutdownController {
 #[derive(Clone, Debug)]
 pub struct ShutdownSignal {
     rx: watch::Receiver<Option<ShutdownReason>>,
+    force_rx: watch::Receiver<Option<ShutdownReason>>,
 }
 
 impl ShutdownSignal {
@@ -85,6 +107,16 @@ impl ShutdownSignal {
         *self.rx.borrow()
     }
 
+    /// Returns `true` once a forced shutdown reason has been recorded.
+    pub fn is_forced(&self) -> bool {
+        self.force_rx.borrow().is_some()
+    }
+
+    /// Returns the recorded forced shutdown reason, if already triggered.
+    pub fn force_reason(&self) -> Option<ShutdownReason> {
+        *self.force_rx.borrow()
+    }
+
     /// Wait until shutdown is triggered and return its reason.
     ///
     /// If the controller is dropped without triggering, this waits forever so
@@ -95,6 +127,21 @@ impl ShutdownSignal {
                 return reason;
             }
             if self.rx.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    /// Wait until forced shutdown is triggered and return its reason.
+    ///
+    /// If the controller is dropped without forcing, this waits forever so
+    /// dropping a handle never causes a spurious abort.
+    pub async fn wait_force(mut self) -> ShutdownReason {
+        loop {
+            if let Some(reason) = *self.force_rx.borrow_and_update() {
+                return reason;
+            }
+            if self.force_rx.changed().await.is_err() {
                 std::future::pending::<()>().await;
             }
         }
@@ -150,54 +197,95 @@ pub fn start_cli_watchers(
     ))
 }
 
-/// Spawn a task that triggers shutdown on `SIGINT` (and `SIGTERM` on Unix).
+/// Spawn a task that triggers graceful shutdown on the first `SIGINT` (or
+/// `SIGTERM` on Unix) and triggers forced shutdown if another signal arrives
+/// while draining (including when graceful shutdown was initiated by stdin EOF
+/// or parent-PID exit).
 pub fn spawn_signal_watcher(controller: ShutdownController) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
 
-            match signal(SignalKind::terminate()) {
-                Ok(mut sigterm) => {
-                    tokio::select! {
-                        res = tokio::signal::ctrl_c() => {
-                            if let Err(err) = res {
-                                tracing::warn!(%err, "failed to listen for SIGINT");
-                                return;
-                            }
-                            let reason = ShutdownReason::Signal("SIGINT");
-                            tracing::info!(%reason, "shutdown signal received");
-                            controller.trigger(reason);
-                        }
-                        _ = sigterm.recv() => {
-                            let reason = ShutdownReason::Signal("SIGTERM");
-                            tracing::info!(%reason, "shutdown signal received");
-                            controller.trigger(reason);
-                        }
-                    }
-                }
+            let mut sigint = match signal(SignalKind::interrupt()) {
+                Ok(stream) => Some(stream),
                 Err(err) => {
-                    tracing::warn!(%err, "failed to listen for SIGTERM; continuing with SIGINT");
-                    if let Err(ctrl_err) = tokio::signal::ctrl_c().await {
-                        tracing::warn!(err = %ctrl_err, "failed to listen for SIGINT");
-                        return;
+                    tracing::warn!(%err, "failed to listen for SIGINT");
+                    None
+                }
+            };
+            let mut sigterm = match signal(SignalKind::terminate()) {
+                Ok(stream) => Some(stream),
+                Err(err) => {
+                    tracing::warn!(%err, "failed to listen for SIGTERM");
+                    None
+                }
+            };
+            if sigint.is_none() && sigterm.is_none() {
+                return;
+            }
+
+            loop {
+                let name = match (sigint.as_mut(), sigterm.as_mut()) {
+                    (Some(int_stream), Some(term_stream)) => {
+                        tokio::select! {
+                            res = int_stream.recv() => {
+                                if res.is_none() { return; }
+                                "SIGINT"
+                            }
+                            res = term_stream.recv() => {
+                                if res.is_none() { return; }
+                                "SIGTERM"
+                            }
+                        }
                     }
-                    let reason = ShutdownReason::Signal("SIGINT");
-                    tracing::info!(%reason, "shutdown signal received");
-                    controller.trigger(reason);
+                    (Some(int_stream), None) => {
+                        if int_stream.recv().await.is_none() {
+                            return;
+                        }
+                        "SIGINT"
+                    }
+                    (None, Some(term_stream)) => {
+                        if term_stream.recv().await.is_none() {
+                            return;
+                        }
+                        "SIGTERM"
+                    }
+                    (None, None) => return,
+                };
+                let reason = ShutdownReason::Signal(name);
+                if controller.trigger(reason) {
+                    tracing::info!(%reason, "shutdown signal received; starting graceful drain");
+                } else {
+                    tracing::warn!(
+                        %reason,
+                        "second shutdown signal received; aborting graceful drain"
+                    );
+                    controller.trigger_force(reason);
+                    break;
                 }
             }
         }
 
         #[cfg(not(unix))]
         {
-            if let Err(err) = tokio::signal::ctrl_c().await {
-                tracing::warn!(%err, "failed to listen for SIGINT");
-                return;
+            loop {
+                if let Err(err) = tokio::signal::ctrl_c().await {
+                    tracing::warn!(%err, "failed to listen for SIGINT");
+                    return;
+                }
+                let reason = ShutdownReason::Signal("SIGINT");
+                if controller.trigger(reason) {
+                    tracing::info!(%reason, "shutdown signal received; starting graceful drain");
+                } else {
+                    tracing::warn!(
+                        %reason,
+                        "second shutdown signal received; aborting graceful drain"
+                    );
+                    controller.trigger_force(reason);
+                    break;
+                }
             }
-            let reason = ShutdownReason::Signal("SIGINT");
-            tracing::info!(%reason, "shutdown signal received");
-            controller.trigger(reason);
         }
     })
 }
@@ -419,6 +507,48 @@ mod tests {
         assert!(!controller.trigger(ShutdownReason::StdinEof));
 
         assert_eq!(waiter.await.unwrap(), ShutdownReason::ParentExited(42));
+    }
+
+    #[tokio::test]
+    async fn shutdown_controller_supports_force_after_graceful() {
+        let (controller, signal) = ShutdownController::new();
+        let force_waiter = tokio::spawn(signal.clone().wait_force());
+
+        assert!(controller.trigger(ShutdownReason::Signal("SIGTERM")));
+        assert!(signal.is_triggered());
+        assert!(!signal.is_forced());
+        assert_eq!(signal.force_reason(), None);
+        assert!(!controller.trigger(ShutdownReason::StdinEof));
+
+        assert!(controller.trigger_force(ShutdownReason::Signal("SIGINT")));
+        assert!(signal.is_forced());
+        assert_eq!(signal.reason(), Some(ShutdownReason::Signal("SIGTERM")));
+        assert_eq!(
+            signal.force_reason(),
+            Some(ShutdownReason::Signal("SIGINT"))
+        );
+        assert!(!controller.trigger_force(ShutdownReason::Signal("SIGTERM")));
+        assert_eq!(
+            signal.force_reason(),
+            Some(ShutdownReason::Signal("SIGINT"))
+        );
+        assert_eq!(
+            force_waiter.await.unwrap(),
+            ShutdownReason::Signal("SIGINT")
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_controller_trigger_force_also_triggers_graceful() {
+        let (controller, signal) = ShutdownController::new();
+        assert!(controller.trigger_force(ShutdownReason::Signal("SIGINT")));
+        assert!(signal.is_triggered());
+        assert!(signal.is_forced());
+        assert_eq!(signal.reason(), Some(ShutdownReason::Signal("SIGINT")));
+        assert_eq!(
+            signal.force_reason(),
+            Some(ShutdownReason::Signal("SIGINT"))
+        );
     }
 
     #[test]

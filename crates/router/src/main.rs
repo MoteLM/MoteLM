@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
         server::RunOptions {
             control_token,
             shutdown: Some(shutdown),
+            graceful_shutdown_timeout: None,
         },
         |bound| server::ReadyEvent::from_addr(bound.http).write_line(std::io::stdout().lock()),
     )
