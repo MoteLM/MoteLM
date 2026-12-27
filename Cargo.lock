@@ -539,6 +539,7 @@ dependencies = [
  "bicycle-protocol",
  "bicycle-worker-core",
  "bicycle-worker-llama",
+ "clap",
  "hex",
  "hyper-util",
  "if-addrs 0.16.0",

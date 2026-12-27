@@ -14,6 +14,7 @@
 //! only holds end-to-end and cross-module integration tests.
 
 pub mod api;
+pub mod cli;
 pub mod config;
 pub mod control;
 pub mod conversations;

@@ -18,6 +18,7 @@ local-worker = ["local-embeddings"]
 [dependencies]
 anyhow = { workspace = true }
 axum = { workspace = true }
+clap = { workspace = true }
 axum-extra = { workspace = true }
 bicycle-protocol = { workspace = true }
 bicycle-kb = { workspace = true }
