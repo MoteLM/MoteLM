@@ -27,6 +27,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use crate::{
     api::build_router,
     config::RouterConfig,
+    control::access::ControlToken,
     control::access::api_keys::ApiKeyStore,
     control::access::pairing::PairingManager,
     control::models::downloader::DownloadManager,
@@ -122,14 +123,37 @@ impl ReadyEvent {
     }
 }
 
+/// Runtime-only launch options that are never persisted to `config.toml` or
+/// `pairing.json`.
+#[derive(Debug, Clone, Default)]
+pub struct RunOptions {
+    /// When set, `/control/*` accepts only this session-level token instead of
+    /// the persistent token in `pairing.json`.
+    pub control_token: Option<ControlToken>,
+}
+
 /// Start every router service. Runs until the HTTP listener fails.
 pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
-    run_with_ready(config, |_| Ok(())).await
+    run_with_options(config, RunOptions::default(), |_| Ok(())).await
 }
 
 /// Start every router service, invoking `on_ready` with the actual bound
 /// addresses once the HTTP listener is ready to serve.
-pub async fn run_with_ready<F>(mut config: RouterConfig, on_ready: F) -> anyhow::Result<()>
+pub async fn run_with_ready<F>(config: RouterConfig, on_ready: F) -> anyhow::Result<()>
+where
+    F: FnOnce(BoundAddrs) -> anyhow::Result<()>,
+{
+    run_with_options(config, RunOptions::default(), on_ready).await
+}
+
+/// Start every router service with runtime-only [`RunOptions`], invoking
+/// `on_ready` with the actual bound addresses once the HTTP listener is ready
+/// to serve.
+pub async fn run_with_options<F>(
+    mut config: RouterConfig,
+    options: RunOptions,
+    on_ready: F,
+) -> anyhow::Result<()>
 where
     F: FnOnce(BoundAddrs) -> anyhow::Result<()>,
 {
@@ -336,6 +360,9 @@ where
         );
     }
 
+    if options.control_token.is_some() {
+        tracing::info!("launch-level control token configured for /control/*");
+    }
     workers.load_sampling_patches(config.data_dir.join("device-sampling.json"));
     let state = AppState {
         config: Arc::new(config),
@@ -344,6 +371,7 @@ where
         workers,
         scheduler,
         pairing,
+        control_token: options.control_token,
         api_keys,
         sessions,
         kb,

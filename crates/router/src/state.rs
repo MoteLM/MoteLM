@@ -11,6 +11,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::conversations::service::ConversationContext;
 use crate::{
     config::RouterConfig,
+    control::access::ControlToken,
     control::access::api_keys::ApiKeyStore,
     control::access::pairing::PairingManager,
     control::models::downloader::DownloadManager,
@@ -32,8 +33,13 @@ pub struct AppState {
     pub workers: ConnectionManager,
     /// Placement pool shared with the worker link.
     pub scheduler: Arc<AsyncMutex<Scheduler>>,
-    /// Router identity and pairing token (also guards `/control/*`).
+    /// Router identity and pairing token (also guards `/control/*` when no
+    /// launch-level `control_token` is configured).
     pub pairing: Arc<PairingManager>,
+    /// Optional runtime-only launch-level control token. When `Some`,
+    /// `/control/*` accepts only this token and ignores `pairing.json`. Never
+    /// persisted to disk or emitted in logs / ready JSON.
+    pub control_token: Option<ControlToken>,
     /// Client keys for `/v1/*` (the legacy config key is also accepted).
     pub api_keys: Arc<ApiKeyStore>,
     /// Durable chat history.

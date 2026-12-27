@@ -93,6 +93,7 @@ async fn agent_profiles_crud_validation_and_session_binding() {
         workers: ConnectionManager::new(),
         scheduler: Arc::new(tokio::sync::Mutex::new(Scheduler::default())),
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions: sessions.clone(),
         kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),

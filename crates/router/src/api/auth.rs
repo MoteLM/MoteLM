@@ -96,13 +96,24 @@ fn provided_token<'a>(bearer: Option<&'a str>, headers: &'a HeaderMap) -> Option
 }
 
 pub fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), RouterError> {
-    let expected = &state.pairing.identity().token;
     let provided = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
-    match provided {
-        Some(token) if constant_time_eq(token, expected) => Ok(()),
-        _ => Err(RouterError::Unauthorized),
+    let Some(token) = provided else {
+        return Err(RouterError::Unauthorized);
+    };
+    if let Some(control_token) = &state.control_token {
+        return if control_token.matches(token) {
+            Ok(())
+        } else {
+            Err(RouterError::Unauthorized)
+        };
+    }
+    let expected = &state.pairing.identity().token;
+    if constant_time_eq(token, expected) {
+        Ok(())
+    } else {
+        Err(RouterError::Unauthorized)
     }
 }

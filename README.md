@@ -140,6 +140,7 @@ bicycle-router --help
 - 独立启动的 `bicycle-router` 在 HTTP 监听器绑定完成后，会向 `stdout` 输出**单行**就绪 JSON 并立即 flush，例如：
   `{"event":"ready","host":"127.0.0.1","port":54321,"version":"0.1.0","protocol_version":2}`（使用 `--bind 127.0.0.1:0` 时返回操作系统分配的实际端口，并同步用于配对二维码、mDNS 与模型拉取 URL）
 - 控制台日志统一输出到 `stderr`（`[log].file` 滚动文件日志行为保持不变），避免日志污染 `stdout`
+- headless / 桌面 Sidecar 集成可通过 `--control-token <token>`、`--control-token-stdin`（从 `stdin` 读取单行，避免命令行暴露明文）或环境变量 `BICYCLE_CONTROL_TOKEN` 传入会话级控制令牌（显式 CLI 参数优先级高于环境变量，`--control-token` 与 `--control-token-stdin` 互斥，拒绝空/全空白值）。设置后 `/control/*` **仅**接受该令牌，不再接受 `pairing.json` 中的配对令牌，且不会落盘或写入日志 / `stdout` 就绪 JSON；未设置时保持原有 `pairing.json` 默认行为。不影响 `/v1/*` API Key 与 gRPC 设备令牌鉴权。
 
 - 数据目录 `~/.bicycle`（可用 `BICYCLE_HOME` 覆盖）：配置、配对身份、模型仓库、日志与会话数据库都在这里
 - `bind = "0.0.0.0"` 时手机才能从局域网连入；端口 `8443`（HTTP API）、`8444`（worker gRPC）

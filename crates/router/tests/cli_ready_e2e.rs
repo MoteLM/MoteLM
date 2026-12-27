@@ -234,6 +234,7 @@ file = true
 
     let mut child = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_bicycle-router"))
+            .env_remove("BICYCLE_CONTROL_TOKEN")
             .args([
                 "--bind",
                 "127.0.0.1:0",
@@ -482,6 +483,7 @@ file = false
     .unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_bicycle-router"))
+        .env_remove("BICYCLE_CONTROL_TOKEN")
         .args([
             "--bind",
             &format!("127.0.0.1:{conflict_port}"),

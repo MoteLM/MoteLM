@@ -1,13 +1,36 @@
 //! CLI parsing for the headless `bicycle-router` backend and desktop Sidecar launches.
 
 use std::{
+    fmt,
+    io::BufRead,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
 };
 
 use clap::Parser;
 
-use crate::config::{CONFIG_FILE_NAME, RouterConfig, default_config_path};
+use crate::{
+    config::{CONFIG_FILE_NAME, RouterConfig, default_config_path},
+    control::access::ControlToken,
+};
+
+/// Environment variable supplying a launch-level session control token.
+pub const CONTROL_TOKEN_ENV: &str = "BICYCLE_CONTROL_TOKEN";
+
+/// Errors while resolving a launch-level control token from CLI, stdin, or env.
+///
+/// Variants intentionally never carry or format the raw token value.
+#[derive(Debug, thiserror::Error)]
+pub enum ControlTokenError {
+    #[error("--control-token and --control-token-stdin cannot be used together")]
+    ConflictingSources,
+    #[error("control token from {origin} must not be empty or whitespace-only")]
+    Empty { origin: &'static str },
+    #[error("{CONTROL_TOKEN_ENV} must be valid UTF-8")]
+    InvalidEnvUtf8,
+    #[error("failed to read control token from stdin: {0}")]
+    StdinRead(#[source] std::io::Error),
+}
 
 /// `0.1.0 (fa47b58)`: crate version plus the commit this binary was built from.
 pub const VERSION: &str = concat!(
@@ -19,12 +42,12 @@ pub const VERSION: &str = concat!(
 
 /// Headless router CLI. Desktop Sidecar hosts pass `--bind` and `--data-dir`
 /// to isolate listen address and on-disk state from the default user profile.
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     name = "bicycle-router",
     version = VERSION,
     about = "Headless backend: model repository, device registry, scheduling and OpenAI-compatible API. Can also run as a desktop Sidecar.",
-    after_help = "Without arguments, reads the default config path."
+    after_help = "Without arguments, reads the default config path. Set BICYCLE_CONTROL_TOKEN (or pass --control-token / --control-token-stdin) to guard /control/* with a launch-level session token instead of pairing.json."
 )]
 pub struct Cli {
     /// HTTP listen address (`ip:port`). Overrides config `bind` and `port`.
@@ -39,13 +62,95 @@ pub struct Cli {
     #[arg(long, value_name = "path")]
     pub data_dir: Option<PathBuf>,
 
+    /// Launch-level session control token guarding `/control/*` (overrides
+    /// `pairing.json` and `BICYCLE_CONTROL_TOKEN`). Prefer `--control-token-stdin`
+    /// or `BICYCLE_CONTROL_TOKEN` to avoid exposing secrets in process arguments.
+    #[arg(long, value_name = "token", conflicts_with = "control_token_stdin")]
+    pub control_token: Option<String>,
+
+    /// Read a single-line launch-level session control token from stdin
+    /// (trailing `\r`/`\n` trimmed). Takes precedence over `BICYCLE_CONTROL_TOKEN`
+    /// and cannot be combined with `--control-token`.
+    #[arg(long, conflicts_with = "control_token")]
+    pub control_token_stdin: bool,
+
     /// Optional config file path. Defaults to `<data-dir>/config.toml` when
     /// `--data-dir` is set, otherwise the process default config path.
     #[arg(value_name = "config_path")]
     pub config_path: Option<PathBuf>,
 }
 
+impl fmt::Debug for Cli {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cli")
+            .field("bind", &self.bind)
+            .field("data_dir", &self.data_dir)
+            .field(
+                "control_token",
+                &self.control_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("control_token_stdin", &self.control_token_stdin)
+            .field("config_path", &self.config_path)
+            .finish()
+    }
+}
+
 impl Cli {
+    /// Resolve the optional launch-level control token from CLI flag, stdin, or
+    /// `BICYCLE_CONTROL_TOKEN`. Explicit CLI input always takes precedence over
+    /// the environment variable.
+    pub fn resolve_control_token(&self) -> Result<Option<ControlToken>, ControlTokenError> {
+        let env_token = match std::env::var(CONTROL_TOKEN_ENV) {
+            Ok(value) => Ok(Some(value)),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(ControlTokenError::InvalidEnvUtf8),
+        };
+        if self.control_token_stdin && self.control_token.is_none() {
+            let stdin = std::io::stdin();
+            self.resolve_control_token_from(env_token, stdin.lock())
+        } else {
+            self.resolve_control_token_from(env_token, std::io::empty())
+        }
+    }
+
+    /// Testable core of [`Self::resolve_control_token`].
+    pub fn resolve_control_token_from<R: BufRead>(
+        &self,
+        env_token: Result<Option<String>, ControlTokenError>,
+        mut stdin: R,
+    ) -> Result<Option<ControlToken>, ControlTokenError> {
+        if self.control_token.is_some() && self.control_token_stdin {
+            return Err(ControlTokenError::ConflictingSources);
+        }
+        if let Some(raw) = &self.control_token {
+            return ControlToken::new(raw.clone())
+                .map(Some)
+                .ok_or(ControlTokenError::Empty {
+                    origin: "--control-token",
+                });
+        }
+        if self.control_token_stdin {
+            let mut line = String::new();
+            stdin
+                .read_line(&mut line)
+                .map_err(ControlTokenError::StdinRead)?;
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            return ControlToken::new(trimmed)
+                .map(Some)
+                .ok_or(ControlTokenError::Empty {
+                    origin: "--control-token-stdin",
+                });
+        }
+        match env_token? {
+            Some(raw) => ControlToken::new(raw)
+                .map(Some)
+                .ok_or(ControlTokenError::Empty {
+                    origin: CONTROL_TOKEN_ENV,
+                }),
+            None => Ok(None),
+        }
+    }
+
     /// Config file to load: positional path, else `<data-dir>/config.toml`,
     /// else the process default (`$BICYCLE_HOME` or `~/.bicycle/config.toml`).
     pub fn resolve_config_path(&self) -> PathBuf {
@@ -202,11 +307,188 @@ mod tests {
             ["bicycle-router", "--bind", "not-an-address"].as_slice(),
             ["bicycle-router", "--bind"].as_slice(),
             ["bicycle-router", "--data-dir"].as_slice(),
+            ["bicycle-router", "--control-token"].as_slice(),
         ] {
             let err = Cli::try_parse_from(args).unwrap_err();
             assert_eq!(err.exit_code(), 2, "{args:?} should exit 2: {err}");
             assert!(err.use_stderr(), "{args:?} should print to stderr");
         }
+    }
+
+    #[test]
+    fn control_token_flag_supports_separate_and_equals_forms() {
+        let separate = parse(&["bicycle-router", "--control-token", "flag-secret-1"]);
+        let token = separate
+            .resolve_control_token_from(Ok(None), std::io::empty())
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("flag-secret-1"));
+
+        let equals = parse(&["bicycle-router", "--control-token=flag-secret-2"]);
+        let token = equals
+            .resolve_control_token_from(Ok(None), std::io::empty())
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("flag-secret-2"));
+    }
+
+    #[test]
+    fn control_token_reads_env_when_cli_flags_are_absent() {
+        let cli = parse(&["bicycle-router"]);
+        let token = cli
+            .resolve_control_token_from(Ok(Some("env-secret".into())), std::io::empty())
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("env-secret"));
+
+        let none = cli
+            .resolve_control_token_from(Ok(None), std::io::empty())
+            .unwrap();
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn control_token_stdin_reads_first_line_and_trims_newlines() {
+        let cli = parse(&["bicycle-router", "--control-token-stdin"]);
+        for (input, expected) in [
+            ("stdin-lf\n", "stdin-lf"),
+            ("stdin-crlf\r\n", "stdin-crlf"),
+            ("stdin-eof", "stdin-eof"),
+            ("first-line\nsecond-line\n", "first-line"),
+        ] {
+            let token = cli
+                .resolve_control_token_from(Ok(None), std::io::Cursor::new(input))
+                .unwrap()
+                .expect("token");
+            assert!(token.matches(expected), "input {input:?} mismatch");
+        }
+    }
+
+    #[test]
+    fn cli_control_token_sources_override_env_even_when_env_is_invalid() {
+        let flag = parse(&["bicycle-router", "--control-token", "flag-wins"]);
+        let token = flag
+            .resolve_control_token_from(Ok(Some("env-loses".into())), std::io::empty())
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("flag-wins"));
+
+        let token = flag
+            .resolve_control_token_from(Err(super::ControlTokenError::InvalidEnvUtf8), std::io::empty())
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("flag-wins"));
+
+        let stdin_cli = parse(&["bicycle-router", "--control-token-stdin"]);
+        let token = stdin_cli
+            .resolve_control_token_from(
+                Ok(Some("env-loses".into())),
+                std::io::Cursor::new("stdin-wins\n"),
+            )
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("stdin-wins"));
+
+        let token = stdin_cli
+            .resolve_control_token_from(
+                Err(super::ControlTokenError::InvalidEnvUtf8),
+                std::io::Cursor::new("stdin-wins\n"),
+            )
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("stdin-wins"));
+    }
+
+    #[test]
+    fn control_token_flag_and_stdin_conflict_is_rejected_without_leaking_token() {
+        let secret = "do-not-leak-this-secret";
+        let err = Cli::try_parse_from([
+            "bicycle-router",
+            "--control-token",
+            secret,
+            "--control-token-stdin",
+        ])
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.use_stderr());
+        assert!(!err.to_string().contains(secret));
+
+        let direct = Cli {
+            bind: None,
+            data_dir: None,
+            control_token: Some(secret.into()),
+            control_token_stdin: true,
+            config_path: None,
+        };
+        let err = direct
+            .resolve_control_token_from(Ok(None), std::io::empty())
+            .unwrap_err();
+        assert!(matches!(err, super::ControlTokenError::ConflictingSources));
+        assert!(!err.to_string().contains(secret));
+    }
+
+    #[test]
+    fn empty_or_whitespace_control_token_is_rejected_from_every_source() {
+        for raw in ["", "   ", "\t "] {
+            let flag = parse(&["bicycle-router", "--control-token", raw]);
+            // Must reject instead of falling back to a valid env token.
+            let err = flag
+                .resolve_control_token_from(Ok(Some("valid-env".into())), std::io::empty())
+                .unwrap_err();
+            assert!(matches!(
+                err,
+                super::ControlTokenError::Empty {
+                    origin: "--control-token"
+                }
+            ));
+        }
+
+        let stdin_cli = parse(&["bicycle-router", "--control-token-stdin"]);
+        for input in ["", "\n", "\r\n", "  \t\n"] {
+            let err = stdin_cli
+                .resolve_control_token_from(
+                    Ok(Some("valid-env".into())),
+                    std::io::Cursor::new(input),
+                )
+                .unwrap_err();
+            assert!(matches!(
+                err,
+                super::ControlTokenError::Empty {
+                    origin: "--control-token-stdin"
+                }
+            ));
+        }
+
+        let env_cli = parse(&["bicycle-router"]);
+        for raw in ["", "   ", "\t\n"] {
+            let err = env_cli
+                .resolve_control_token_from(Ok(Some(raw.into())), std::io::empty())
+                .unwrap_err();
+            assert!(matches!(
+                err,
+                super::ControlTokenError::Empty {
+                    origin: super::CONTROL_TOKEN_ENV
+                }
+            ));
+        }
+
+        let err = env_cli
+            .resolve_control_token_from(
+                Err(super::ControlTokenError::InvalidEnvUtf8),
+                std::io::empty(),
+            )
+            .unwrap_err();
+        assert!(matches!(err, super::ControlTokenError::InvalidEnvUtf8));
+    }
+
+    #[test]
+    fn cli_debug_redacts_control_token() {
+        let secret = "debug-redaction-secret";
+        let cli = parse(&["bicycle-router", "--control-token", secret]);
+        let rendered = format!("{cli:?}");
+        assert!(rendered.contains("<redacted>"));
+        assert!(!rendered.contains(secret));
     }
 
     #[test]

@@ -70,6 +70,7 @@ async fn state_with_large_model_list(dir: &Path) -> AppState {
         workers: ConnectionManager::new(),
         scheduler: Arc::new(tokio::sync::Mutex::new(Scheduler::default())),
         pairing: Arc::new(PairingManager::load_or_create(dir, "Test-PC").unwrap()),
+        control_token: None,
         api_keys: Arc::new(ApiKeyStore::in_memory()),
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),

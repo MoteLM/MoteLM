@@ -110,6 +110,7 @@ async fn build_test_app(dir: &Path, workspace_roots: Vec<PathBuf>) -> (Router, S
         workers: link.connections,
         scheduler,
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions: Arc::new(SessionStore::open(dir.join("sessions.db")).await.unwrap()),
         runtimes: Default::default(),
