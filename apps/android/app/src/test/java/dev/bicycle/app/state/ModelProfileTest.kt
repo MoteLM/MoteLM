@@ -1,6 +1,8 @@
 package dev.bicycle.app.state
 
+import dev.bicycle.app.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ModelProfileTest {
@@ -9,7 +11,7 @@ class ModelProfileTest {
         val profile = profileOf("phi-4-mini-instruct-q4_k_m")
         assertEquals("Phi 4 Mini Instruct", profile.displayName)
         assertEquals("Q4_K_M", profile.quant)
-        assertEquals("微软 Phi 系列", profile.familyNote)
+        assertEquals(R.string.model_family_phi, profile.familyNoteRes)
     }
 
     @Test
@@ -17,7 +19,7 @@ class ModelProfileTest {
         val profile = profileOf("qwen2.5-1.5b-instruct-q4_k_m")
         assertEquals("Qwen2.5 1.5B Instruct", profile.displayName)
         assertEquals("Q4_K_M", profile.quant)
-        assertEquals("通义千问系列", profile.familyNote)
+        assertEquals(R.string.model_family_qwen, profile.familyNoteRes)
     }
 
     @Test
@@ -37,6 +39,6 @@ class ModelProfileTest {
         val profile = profileOf("mystery-model")
         assertEquals("Mystery Model", profile.displayName)
         assertEquals("", profile.quant)
-        assertEquals("", profile.familyNote)
+        assertNull(profile.familyNoteRes)
     }
 }

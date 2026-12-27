@@ -2,7 +2,6 @@ package dev.bicycle.app.ui.scan
 
 import android.Manifest
 import android.animation.ValueAnimator
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,6 +36,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -44,6 +44,7 @@ import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import dev.bicycle.app.R
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -52,7 +53,7 @@ import kotlin.math.roundToInt
  * Full-screen QR scanner (Camera2 preview + zxing decoding) styled with the
  * Bicycle brand gradient viewfinder and safe-area window insets.
  */
-class QrScannerActivity : Activity() {
+class QrScannerActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_QR = "qr"
         private const val TAG = "QrScanner"
@@ -98,8 +99,8 @@ class QrScannerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(12))
 
-            val close = pillButton("✕ 返回").apply {
-                contentDescription = "返回"
+            val close = pillButton(getString(R.string.scanner_close)).apply {
+                contentDescription = getString(R.string.common_back)
                 setOnClickListener { finish() }
             }
             val titleBox = LinearLayout(this@QrScannerActivity).apply {
@@ -107,7 +108,7 @@ class QrScannerActivity : Activity() {
                 setPadding(dp(14), 0, 0, 0)
                 addView(
                     TextView(this@QrScannerActivity).apply {
-                        text = "扫描配对二维码"
+                        text = getString(R.string.scanner_title)
                         setTextColor(Color.WHITE)
                         textSize = 16.5f
                         typeface = Typeface.DEFAULT_BOLD
@@ -116,7 +117,7 @@ class QrScannerActivity : Activity() {
                 )
                 addView(
                     TextView(this@QrScannerActivity).apply {
-                        text = "PC 控制台 →「设备」页 → 配对二维码"
+                        text = getString(R.string.scanner_subtitle)
                         setTextColor(0xCCFFFFFF.toInt())
                         textSize = 12.5f
                         setShadowLayer(4f, 0f, 1f, 0xAA000000.toInt())
@@ -133,15 +134,15 @@ class QrScannerActivity : Activity() {
             setPadding(dp(24), dp(12), dp(24), dp(36))
 
             val hint = TextView(this@QrScannerActivity).apply {
-                text = "将二维码置于取景框内即可自动识别并连接"
+                text = getString(R.string.scanner_hint)
                 setTextColor(0xDDFFFFFF.toInt())
                 textSize = 13.5f
                 gravity = Gravity.CENTER
                 setPadding(0, 0, 0, dp(16))
                 setShadowLayer(4f, 0f, 1f, 0xAA000000.toInt())
             }
-            val torch = pillButton("开启手电筒").apply {
-                contentDescription = "切换手电筒"
+            val torch = pillButton(getString(R.string.scanner_torch_on)).apply {
+                contentDescription = getString(R.string.scanner_torch_toggle)
                 setOnClickListener { toggleTorch() }
             }
             torchButton = torch
@@ -249,7 +250,7 @@ class QrScannerActivity : Activity() {
             if (textureView.isAvailable) openCamera()
         } else {
             Log.w(TAG, "camera permission denied")
-            Toast.makeText(this, "需要相机权限才能扫描配对二维码", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.scanner_permission_denied), Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -279,7 +280,7 @@ class QrScannerActivity : Activity() {
 
         if (cameraId == null) {
             Log.w(TAG, "no camera available")
-            Toast.makeText(this, "没有可用的相机", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.scanner_no_camera), Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -400,7 +401,7 @@ class QrScannerActivity : Activity() {
     private fun toggleTorch() {
         val id = cameraId
         if (id == null) {
-            Toast.makeText(this, "相机尚未就绪", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.scanner_camera_not_ready), Toast.LENGTH_SHORT).show()
             return
         }
         val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -409,12 +410,14 @@ class QrScannerActivity : Activity() {
             .onSuccess {
                 torchOn = next
                 torchButton?.apply {
-                    text = if (next) "关闭手电筒" else "开启手电筒"
+                    text = getString(
+                        if (next) R.string.scanner_torch_off else R.string.scanner_torch_on,
+                    )
                     background = pillDrawable(next)
                 }
             }
             .onFailure {
-                Toast.makeText(this, "此设备不支持手电筒", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.scanner_torch_unsupported), Toast.LENGTH_SHORT).show()
             }
     }
 

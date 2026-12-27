@@ -2,6 +2,7 @@ package dev.bicycle.app.pairing
 
 import android.content.Context
 import dev.bicycle.app.NativeWorker
+import dev.bicycle.app.R
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.state.AppLog
 import org.json.JSONObject
@@ -15,7 +16,10 @@ import java.net.URLDecoder
  * usable.
  */
 class PairingController(context: Context) {
-    private val store = PairingStore(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val store = PairingStore(appContext)
+
+    private fun tr(id: Int, vararg args: Any): String = appContext.getString(id, *args)
 
     /** Endpoint suggested by the last applied payload, if any. */
     var payloadEndpoint: String? = null
@@ -32,13 +36,13 @@ class PairingController(context: Context) {
             applyPayload(payload)?.let { return it }
         }
         val endpoint = normalizeEndpoint(endpointText).ifEmpty { payloadEndpoint.orEmpty() }
-        if (endpoint.isEmpty()) return "请填写路由端地址"
+        if (endpoint.isEmpty()) return tr(R.string.pairing_error_missing_endpoint)
         if (store.pairingSecret.isEmpty() && store.deviceToken.isEmpty()) {
-            return "请先填写配对信息（二维码内容或 pairing token）"
+            return tr(R.string.pairing_error_missing_credentials)
         }
         store.endpoint = endpoint
         store.clientName = clientName.trim().ifEmpty { DeviceInfo.defaultName() }
-        AppLog.info(TAG, "配对信息已保存：$endpoint")
+        AppLog.info(TAG, tr(R.string.pairing_log_saved, endpoint))
         return null
     }
 
@@ -51,14 +55,14 @@ class PairingController(context: Context) {
         val text = try {
             payloadText(payload)
         } catch (err: Exception) {
-            return "配对链接无效：${err.message}"
+            return tr(R.string.pairing_error_invalid_link, err.message.orEmpty())
         }
-        if (text.isEmpty()) return "配对信息为空"
+        if (text.isEmpty()) return tr(R.string.pairing_error_empty)
         // A scanned/pasted payload carries a secret: no approval request.
         store.pairRequest = false
         if (!text.startsWith("{")) {
             if (text.length < MIN_PAIRING_TOKEN) {
-                return "配对 token 至少 $MIN_PAIRING_TOKEN 个字符"
+                return tr(R.string.pairing_error_token_length, MIN_PAIRING_TOKEN)
             }
             store.pairingSecret = text
             return null
@@ -66,7 +70,7 @@ class PairingController(context: Context) {
         val json = try {
             validate(text)
         } catch (err: Exception) {
-            return "配对信息无效：${err.message}"
+            return tr(R.string.pairing_error_invalid_payload, err.message.orEmpty())
         }
         val host = json.optString("host")
         val port = json.optInt("port")
@@ -80,7 +84,13 @@ class PairingController(context: Context) {
         store.routerName = json.optString("router_name")
         store.routerId = json.optString("router_id")
         store.clearToken()
-        AppLog.info(TAG, "已应用配对信息：${store.routerName.ifEmpty { payloadEndpoint ?: "token" }}")
+        AppLog.info(
+            TAG,
+            tr(
+                R.string.pairing_log_applied,
+                store.routerName.ifEmpty { payloadEndpoint ?: "token" },
+            ),
+        )
         return null
     }
 
@@ -114,7 +124,7 @@ class PairingController(context: Context) {
         val encoded = query.split('&')
             .firstOrNull { it.startsWith("payload=") }
             ?.removePrefix("payload=")
-            ?: throw IllegalArgumentException("链接缺少 payload 参数")
+            ?: throw IllegalArgumentException(tr(R.string.pairing_error_missing_payload))
         return URLDecoder.decode(encoded, Charsets.UTF_8.name())
     }
 
@@ -124,7 +134,7 @@ class PairingController(context: Context) {
         // The discovered address is fresher than the one baked into a link
         // generated on a PC with several network interfaces.
         val endpoint = preferredEndpoint?.takeIf { it.isNotBlank() } ?: payloadEndpoint.orEmpty()
-        if (endpoint.isEmpty()) return "二维码缺少路由端地址，请手动填写"
+        if (endpoint.isEmpty()) return tr(R.string.pairing_error_qr_missing_endpoint)
         store.endpoint = endpoint
         store.clientName = name.trim().ifEmpty { DeviceInfo.defaultName() }
         return null
@@ -147,7 +157,7 @@ class PairingController(context: Context) {
         val json = try {
             JSONObject(payload)
         } catch (err: Exception) {
-            throw IllegalArgumentException("不是有效的 JSON")
+            throw IllegalArgumentException(tr(R.string.pairing_error_invalid_json))
         }
         localProblem(json)?.let { throw IllegalArgumentException(it) }
         return json
@@ -156,12 +166,16 @@ class PairingController(context: Context) {
     /** Field checks used when the Rust library is not loaded. */
     private fun localProblem(json: JSONObject): String? {
         val version = json.optInt("v", -1)
-        if (version != 1) return "不支持的协议版本 $version"
-        if (json.optString("host").isBlank()) return "缺少 host"
-        if (json.optInt("port") !in 1..65535) return "端口无效"
-        if (json.optString("token").length < MIN_PAIRING_TOKEN) return "token 太短"
+        if (version != 1) return tr(R.string.pairing_error_unsupported_version, version)
+        if (json.optString("host").isBlank()) return tr(R.string.pairing_error_missing_host)
+        if (json.optInt("port") !in 1..65535) return tr(R.string.pairing_error_invalid_port)
+        if (json.optString("token").length < MIN_PAIRING_TOKEN) {
+            return tr(R.string.pairing_error_token_too_short)
+        }
         val fingerprint = json.optString("fingerprint")
-        if (fingerprint.isNotEmpty() && !FINGERPRINT.matches(fingerprint)) return "证书指纹格式错误"
+        if (fingerprint.isNotEmpty() && !FINGERPRINT.matches(fingerprint)) {
+            return tr(R.string.pairing_error_invalid_fingerprint)
+        }
         return null
     }
 

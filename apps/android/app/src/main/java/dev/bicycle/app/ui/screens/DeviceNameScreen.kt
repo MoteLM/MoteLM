@@ -35,8 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.bicycle.app.R
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.pairing.PairingStore
 import dev.bicycle.app.permissions.PermissionActions
@@ -61,7 +63,7 @@ fun DeviceNameScreen(modifier: Modifier = Modifier) {
         name = trimmed
         savedName = trimmed
         if (WorkerService.running) PermissionActions.restartService(context)
-        UiMessages.show("设备名称已更新为「$trimmed」")
+        UiMessages.show(context.getString(R.string.device_name_updated, trimmed))
     }
 
     Column(
@@ -73,24 +75,24 @@ fun DeviceNameScreen(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionCard(
-            title = "节点显示名称",
-            subtitle = "用于在 PC 控制台「设备」列表与概览面板中区分多台手机",
+            title = stringResource(R.string.device_name_section_title),
+            subtitle = stringResource(R.string.device_name_section_subtitle),
             icon = Icons.Filled.PhoneAndroid,
         ) {
-            InfoRow("硬件型号", defaultModelName)
-            InfoRow("稳定节点 ID", store.deviceId.take(18) + "…", mono = true)
+            InfoRow(stringResource(R.string.device_name_hardware_model), defaultModelName)
+            InfoRow(stringResource(R.string.device_name_node_id), store.deviceId.take(18) + "…", mono = true)
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
                 isError = name.isBlank(),
-                label = { Text("在 PC 控制台显示的名称") },
+                label = { Text(stringResource(R.string.device_name_field_label)) },
                 placeholder = { Text(defaultModelName) },
                 trailingIcon = {
                     if (name.isNotEmpty()) {
                         IconButton(onClick = { name = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = "清空")
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_clear))
                         }
                     }
                 },
@@ -111,7 +113,7 @@ fun DeviceNameScreen(modifier: Modifier = Modifier) {
                 ) {
                     Icon(Icons.Filled.RestartAlt, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text("使用机型名")
+                    Text(stringResource(R.string.device_name_use_model_name))
                 }
                 Button(
                     onClick = { saveNow() },
@@ -121,7 +123,7 @@ fun DeviceNameScreen(modifier: Modifier = Modifier) {
                 ) {
                     Icon(Icons.Filled.Save, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("保存并上报")
+                    Text(stringResource(R.string.device_name_save))
                 }
             }
         }

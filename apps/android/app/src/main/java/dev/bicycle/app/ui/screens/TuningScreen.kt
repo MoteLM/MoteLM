@@ -46,12 +46,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.bicycle.app.R
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.core.EnginePrefs
 import dev.bicycle.app.state.WorkerState
@@ -210,55 +212,73 @@ fun TuningScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionCard(
-            title = "当前驻留状态",
+            title = stringResource(R.string.tuning_resident_title),
             icon = Icons.Filled.Memory,
             trailing = {
                 if (status.activeModel.isNotEmpty()) {
-                    StatusChip("运行中", Tone.Ok, withDot = true)
+                    StatusChip(stringResource(R.string.common_running), Tone.Ok, withDot = true)
                 } else {
-                    StatusChip("待命", Tone.Neutral)
+                    StatusChip(stringResource(R.string.tuning_standby), Tone.Neutral)
                 }
             },
         ) {
             InfoRow(
-                "当前驻留模型",
-                if (status.activeModel.isNotEmpty()) profileOf(status.activeModel).displayName else "未加载",
+                stringResource(R.string.tuning_resident_model),
+                if (status.activeModel.isNotEmpty()) {
+                    profileOf(status.activeModel).displayName
+                } else {
+                    stringResource(R.string.tuning_not_loaded)
+                },
             )
             InfoRow(
-                "最近请求上下文",
-                if (lastNCtx > 0) "$lastNCtx tokens" else "由路由端决定",
+                stringResource(R.string.tuning_last_context),
+                if (lastNCtx > 0) "$lastNCtx tokens" else stringResource(R.string.tuning_decided_by_router),
                 mono = lastNCtx > 0,
             )
             if (status.engineConfig.isNotEmpty()) {
-                InfoRow("最近加载参数", engineConfigSummary(status.engineConfig))
+                InfoRow(
+                    stringResource(R.string.tuning_last_load_params),
+                    engineConfigSummary(status.engineConfig),
+                )
             }
             InfoRow(
-                "默认预载模型",
-                if (defaultModel.isNotEmpty()) profileOf(defaultModel).displayName else "未设置",
+                stringResource(R.string.tuning_default_preload_model),
+                if (defaultModel.isNotEmpty()) {
+                    profileOf(defaultModel).displayName
+                } else {
+                    stringResource(R.string.common_not_set)
+                },
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onOpenModels) {
-                    Text("前往本地模型库管理默认预载 →")
+                    Text(stringResource(R.string.tuning_go_models))
                 }
             }
         }
 
         SectionCard(
-            title = "设备校准",
-            subtitle = "CPU 线程实测；只在自动模式下填补未指定参数",
+            title = stringResource(R.string.tuning_calibration_title),
+            subtitle = stringResource(R.string.tuning_calibration_subtitle),
             icon = Icons.Filled.Tune,
             trailing = {
                 when {
-                    status.calibrating -> StatusChip("校准中", Tone.Warn, withDot = true)
+                    status.calibrating -> StatusChip(
+                        stringResource(R.string.tuning_calibrating),
+                        Tone.Warn,
+                        withDot = true,
+                    )
                     calibration == null -> Unit
-                    calibrationApplies -> StatusChip("已应用", Tone.Ok)
-                    calibrationMatches -> StatusChip("用户优先", Tone.Neutral)
-                    else -> StatusChip("不适用", Tone.Neutral)
+                    calibrationApplies -> StatusChip(stringResource(R.string.tuning_calibration_applied), Tone.Ok)
+                    calibrationMatches -> StatusChip(
+                        stringResource(R.string.tuning_calibration_user_priority),
+                        Tone.Neutral,
+                    )
+                    else -> StatusChip(stringResource(R.string.tuning_calibration_not_applicable), Tone.Neutral)
                 }
             },
         ) {
             Text(
-                "用当前模型测量不同线程数的解码/预填速度。结果下次加载生效，只用于未指定的参数，并按机型和模型保存。",
+                stringResource(R.string.tuning_calibration_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -274,7 +294,15 @@ fun TuningScreen(
                         !status.calibrating,
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text(if (status.calibrating) "校准中…" else "开始校准")
+                    Text(
+                        stringResource(
+                            if (status.calibrating) {
+                                R.string.tuning_calibrating_ellipsis
+                            } else {
+                                R.string.tuning_start_calibration
+                            },
+                        ),
+                    )
                 }
                 OutlinedButton(
                     onClick = {
@@ -285,7 +313,7 @@ fun TuningScreen(
                     enabled = calibration != null && !status.calibrating,
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("清除结果")
+                    Text(stringResource(R.string.tuning_clear_calibration))
                 }
             }
             if (status.calibrationError.isNotEmpty()) {
@@ -296,27 +324,30 @@ fun TuningScreen(
                 )
             }
             if (calibration != null) {
-                InfoRow("校准结果", calibrationSummary(calibration))
+                InfoRow(stringResource(R.string.tuning_calibration_result), calibrationSummary(calibration))
                 when {
                     !calibrationMatches -> TuningHint(
-                        "这条结果来自 ${engine.calibrationModel.ifEmpty { "其他模型" }}，当前模型不会使用。",
+                        stringResource(
+                            R.string.tuning_calibration_other_model_line,
+                            engine.calibrationModel.ifEmpty { stringResource(R.string.tuning_other_model) },
+                        ),
                     )
-                    !engineDraft.autoTune -> TuningHint("手动模式下所有参数按下方值生效，校准不参与。")
-                    engineDraft.threadsManual -> TuningHint("线程已由用户指定，校准结果不会覆盖。")
+                    !engineDraft.autoTune -> TuningHint(stringResource(R.string.tuning_manual_mode_hint))
+                    engineDraft.threadsManual -> TuningHint(stringResource(R.string.tuning_threads_manual_hint))
                 }
             } else if (status.activeModel.isEmpty()) {
-                TuningHint("先在手机上加载一个模型，再运行校准。")
+                TuningHint(stringResource(R.string.tuning_load_model_first_hint))
             }
         }
 
         SectionCard(
-            title = "推荐参数",
-            subtitle = "保存在本机，下次加载或切换模型时自动生效",
+            title = stringResource(R.string.tuning_recommended_title),
+            subtitle = stringResource(R.string.tuning_recommended_subtitle),
             icon = Icons.Filled.Tune,
             highlighted = engineDirty,
-            trailing = { if (engineDirty) StatusChip("未保存", Tone.Warn) },
+            trailing = { if (engineDirty) StatusChip(stringResource(R.string.tuning_unsaved), Tone.Warn) },
         ) {
-            GroupLabel("参数模式")
+            GroupLabel(stringResource(R.string.tuning_param_mode))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -324,34 +355,35 @@ fun TuningScreen(
                 FilterChip(
                     selected = engineDraft.autoTune,
                     onClick = { engineDraft = engineDraft.copy(autoTune = true) },
-                    label = { Text("自动推导 (推荐)") },
+                    label = { Text(stringResource(R.string.tuning_mode_auto_recommended)) },
                 )
                 FilterChip(
                     selected = !engineDraft.autoTune,
                     onClick = { engineDraft = engineDraft.copy(autoTune = false) },
-                    label = { Text("手动") },
+                    label = { Text(stringResource(R.string.tuning_mode_manual)) },
                 )
             }
             TuningHint(
                 if (engineDraft.autoTune) {
-                    "引擎按内存和模型自动推导；标记为「用户指定」的参数优先，校准结果只填补未指定项。"
+                    stringResource(R.string.tuning_auto_mode_hint)
                 } else {
-                    "手动模式下所有参数都按下方值生效，校准结果不参与。"
+                    stringResource(R.string.tuning_manual_mode_hint)
                 },
             )
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
                 GroupHeader(
-                    label = "CPU 线程调度（本机 $cpuCores 核）",
+                    label = stringResource(R.string.tuning_threads_header, cpuCores),
                     manual = engineDraft.threadsManual,
                     showMode = engineDraft.autoTune,
                 ) { engineDraft = engineDraft.copy(threadsManual = it) }
-                    val threadPresets = remember(cpuCores) {
-                        buildList {
-                            add("0" to "自动 (推荐)")
-                            listOf(4, 6, 8).filter { it <= cpuCores }.forEach {
-                                add(it.toString() to "$it 线程")
-                            }
+                    val threadPresets = mutableListOf(
+                        "0" to stringResource(R.string.tuning_threads_auto_recommended),
+                    )
+                    for (threads in listOf(4, 6, 8)) {
+                        if (threads <= cpuCores) {
+                            threadPresets += threads.toString() to
+                                stringResource(R.string.tuning_threads_preset, threads)
                         }
                     }
                     Row(
@@ -373,9 +405,9 @@ fun TuningScreen(
                         onValueChange = { value ->
                             engineDraft = engineDraft.copy(threads = value.filter(Char::isDigit).take(2))
                         },
-                        label = { Text("自定义线程数") },
+                        label = { Text(stringResource(R.string.tuning_custom_threads)) },
                         supportingText = {
-                            Text("0 = 自动优先绑定性能大核；超过物理大核数量通常反而因调度开销降速")
+                            Text(stringResource(R.string.tuning_custom_threads_help))
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -386,21 +418,21 @@ fun TuningScreen(
                     HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
 
                     GroupHeader(
-                        label = "KV 缓存量化精度",
+                        label = stringResource(R.string.tuning_kv_title),
                         manual = engineDraft.kvManual,
                         showMode = engineDraft.autoTune,
                     ) { engineDraft = engineDraft.copy(kvManual = it) }
                     OptionChoiceCard(
-                        title = "Q8_0 · 均衡推荐",
-                        badge = "默认",
-                        detail = "显存/内存占用减半，生成质量几乎无损，适合绝大多数手机。",
+                        title = stringResource(R.string.tuning_kv_q8_title),
+                        badge = stringResource(R.string.tuning_default_badge),
+                        detail = stringResource(R.string.tuning_kv_q8_detail),
                         selected = engineDraft.kvType == EnginePrefs.KV_Q8_0,
                         onClick = { engineDraft = engineDraft.copy(kvType = EnginePrefs.KV_Q8_0) },
                     )
                     OptionChoiceCard(
-                        title = "F16 · 原始半精度",
+                        title = stringResource(R.string.tuning_kv_f16_title),
                         badge = null,
-                        detail = "精度最高但最占内存，长上下文时在中小内存手机上易触发 OOM。",
+                        detail = stringResource(R.string.tuning_kv_f16_detail),
                         selected = engineDraft.kvType == EnginePrefs.KV_F16,
                         onClick = { engineDraft = engineDraft.copy(kvType = EnginePrefs.KV_F16) },
                     )
@@ -408,7 +440,7 @@ fun TuningScreen(
                     HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
 
                     GroupHeader(
-                        label = "权重内存加载策略",
+                        label = stringResource(R.string.tuning_load_title),
                         manual = engineDraft.loadManual,
                         showMode = engineDraft.autoTune,
                     ) { engineDraft = engineDraft.copy(loadManual = it) }
@@ -418,7 +450,10 @@ fun TuningScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        TuningChip("mlock (推荐)", engineDraft.loadMode == EnginePrefs.LOAD_MLOCK) {
+                        TuningChip(
+                            stringResource(R.string.tuning_load_mlock),
+                            engineDraft.loadMode == EnginePrefs.LOAD_MLOCK,
+                        ) {
                             engineDraft = engineDraft.copy(loadMode = EnginePrefs.LOAD_MLOCK)
                         }
                         TuningChip("mmap + mlock", engineDraft.loadMode == EnginePrefs.LOAD_MMAP_MLOCK) {
@@ -427,16 +462,16 @@ fun TuningScreen(
                         TuningChip("mmap", engineDraft.loadMode == EnginePrefs.LOAD_MMAP) {
                             engineDraft = engineDraft.copy(loadMode = EnginePrefs.LOAD_MMAP)
                         }
-                        TuningChip("自动", engineDraft.loadMode == EnginePrefs.LOAD_AUTO) {
+                        TuningChip(stringResource(R.string.common_auto), engineDraft.loadMode == EnginePrefs.LOAD_AUTO) {
                             engineDraft = engineDraft.copy(loadMode = EnginePrefs.LOAD_AUTO)
                         }
                     }
                     TuningHint(
                         when (engineDraft.loadMode) {
-                            EnginePrefs.LOAD_AUTO -> "由引擎自动判定：支持内存映射时优先使用映射。"
-                            EnginePrefs.LOAD_MMAP -> "最省空闲内存，但 Android 共享存储 (FUSE) 页面易被回收导致解码降速。"
-                            EnginePrefs.LOAD_MLOCK -> "默认推荐：将权重锁定常驻物理内存，避免 FUSE 反复读盘，解码速率最稳最快。"
-                            else -> "文件映射后同时锁定物理页：兼顾快速加载与常驻吞吐。"
+                            EnginePrefs.LOAD_AUTO -> stringResource(R.string.tuning_load_auto_hint)
+                            EnginePrefs.LOAD_MMAP -> stringResource(R.string.tuning_load_mmap_hint)
+                            EnginePrefs.LOAD_MLOCK -> stringResource(R.string.tuning_load_mlock_hint)
+                            else -> stringResource(R.string.tuning_load_mmap_mlock_hint)
                         },
                     )
 
@@ -451,9 +486,9 @@ fun TuningScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("高级限制与硬件卸载", style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.tuning_advanced_title), style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "上下文窗口上限 · Vulkan GPU 层数",
+                                stringResource(R.string.tuning_advanced_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -468,11 +503,16 @@ fun TuningScreen(
                     AnimatedVisibility(visible = advancedExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             GroupHeader(
-                                label = "上下文窗口上限",
+                                label = stringResource(R.string.tuning_ctx_cap_title),
                                 manual = engineDraft.ctxManual,
                                 showMode = engineDraft.autoTune,
                             ) { engineDraft = engineDraft.copy(ctxManual = it) }
-                            val ctxPresets = listOf("0" to "不限制", "4096" to "4K", "8192" to "8K", "16384" to "16K")
+                            val ctxPresets = listOf(
+                                "0" to stringResource(R.string.tuning_ctx_unlimited),
+                                "4096" to "4K",
+                                "8192" to "8K",
+                                "16384" to "16K",
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -483,7 +523,7 @@ fun TuningScreen(
                                     FilterChip(
                                         selected = engineDraft.ctxCap == valStr,
                                         onClick = { engineDraft = engineDraft.copy(ctxCap = valStr) },
-                                        label = { Text("上下文 $label") },
+                                        label = { Text(stringResource(R.string.tuning_ctx_preset, label)) },
                                     )
                                 }
                             }
@@ -492,9 +532,9 @@ fun TuningScreen(
                                 onValueChange = { value ->
                                     engineDraft = engineDraft.copy(ctxCap = value.filter(Char::isDigit).take(6))
                                 },
-                                label = { Text("上下文上限") },
+                                label = { Text(stringResource(R.string.tuning_ctx_cap_label)) },
                                 supportingText = {
-                                    Text("0 = 由引擎决定；指定时作为上限，防止长上下文在小内存设备上闪退。")
+                                    Text(stringResource(R.string.tuning_ctx_cap_help))
                                 },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -502,7 +542,7 @@ fun TuningScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             GroupHeader(
-                                label = "GPU 卸载层数",
+                                label = stringResource(R.string.tuning_gpu_layers),
                                 manual = engineDraft.gpuManual,
                                 showMode = engineDraft.autoTune,
                             ) { engineDraft = engineDraft.copy(gpuManual = it) }
@@ -511,8 +551,8 @@ fun TuningScreen(
                                 onValueChange = { value ->
                                     engineDraft = engineDraft.copy(gpuLayers = value.filter(Char::isDigit).take(3))
                                 },
-                                label = { Text("GPU 卸载层数") },
-                                supportingText = { Text("大多数手机没有 GPU 后端，保持自动即可；0 = 纯 CPU，Vulkan 版本可填 99 全部卸载。") },
+                                label = { Text(stringResource(R.string.tuning_gpu_layers)) },
+                                supportingText = { Text(stringResource(R.string.tuning_gpu_layers_help)) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -532,25 +572,27 @@ fun TuningScreen(
                 OutlinedButton(
                     onClick = {
                         engineDraft = DEFAULT_ENGINE_DRAFT
-                        UiMessages.show("已填入推荐默认值，点击「保存配置」生效")
+                        UiMessages.show(context.getString(R.string.tuning_defaults_filled))
                     },
                     enabled = engineDraft != DEFAULT_ENGINE_DRAFT,
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Icon(Icons.Filled.RestartAlt, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text("恢复默认")
+                    Text(stringResource(R.string.tuning_restore_defaults))
                 }
                 Button(
                     onClick = {
                         engine.applyDraft(engineDraft)
                         engineBaseline = engineDraft
                         UiMessages.show(
-                            if (engineDraft.autoTune) {
-                                "已保存：下次加载时按设备推导，用户指定项优先"
-                            } else {
-                                "推理参数已保存，下次加载模型时生效"
-                            },
+                            context.getString(
+                                if (engineDraft.autoTune) {
+                                    R.string.tuning_saved_auto
+                                } else {
+                                    R.string.tuning_saved_manual
+                                },
+                            ),
                         )
                     },
                     enabled = engineDirty,
@@ -559,7 +601,7 @@ fun TuningScreen(
                 ) {
                     Icon(Icons.Filled.Save, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("保存配置")
+                    Text(stringResource(R.string.tuning_save_config))
                 }
             }
         }
@@ -567,6 +609,7 @@ fun TuningScreen(
 }
 
 /** One-line summary of the JSON published by the `:llm` engine. */
+@Composable
 private fun engineConfigSummary(json: String): String {
     val obj = runCatching { JSONObject(json) }.getOrNull() ?: return json
     val kv = obj.optString("kv_type").uppercase().ifEmpty { "?" }
@@ -574,28 +617,58 @@ private fun engineConfigSummary(json: String): String {
         "mlock" -> "mlock"
         "mmap" -> "mmap"
         "mmap_mlock" -> "mmap+mlock"
-        else -> "自动"
+        else -> stringResource(R.string.common_auto)
     }
     return buildString {
         append("ctx ${obj.optInt("n_ctx")} · KV $kv · $load")
-        append(" · 线程 ${obj.optInt("n_threads")}/${obj.optInt("n_threads_batch")}")
-        append(" · 批 ${obj.optInt("n_batch")}/${obj.optInt("n_ubatch")}")
+        append(" · ")
+        append(
+            stringResource(
+                R.string.tuning_summary_threads,
+                obj.optInt("n_threads"),
+                obj.optInt("n_threads_batch"),
+            ),
+        )
+        append(" · ")
+        append(
+            stringResource(
+                R.string.tuning_summary_batch,
+                obj.optInt("n_batch"),
+                obj.optInt("n_ubatch"),
+            ),
+        )
         val gpu = obj.optInt("n_gpu_layers", 0)
-        if (gpu > 0) append(" · GPU $gpu 层")
+        if (gpu > 0) {
+            append(" · ")
+            append(stringResource(R.string.tuning_summary_gpu_layers, gpu))
+        }
         val tenthsOfGb = obj.optLong("budget_bytes", 0L) * 10 / (1024L * 1024 * 1024)
-        if (tenthsOfGb > 0) append(" · 预算 ${tenthsOfGb / 10}.${tenthsOfGb % 10}GB")
+        if (tenthsOfGb > 0) {
+            append(" · ")
+            append(
+                stringResource(
+                    R.string.tuning_summary_budget,
+                    "${tenthsOfGb / 10}.${tenthsOfGb % 10}",
+                ),
+            )
+        }
     }
 }
 
 /** One-line summary of a CPU calibration result. */
+@Composable
 private fun calibrationSummary(obj: JSONObject): String {
     fun rate(key: String): String {
         val value = obj.optDouble(key, 0.0)
         return if (value > 0) String.format(Locale.US, "%.1f", value) else "?"
     }
-    return "解码 ${rate("decode_tokens_per_sec")} tok/s · " +
-        "预填 ${rate("prefill_tokens_per_sec")} tok/s · " +
-        "${obj.optInt("n_threads")} 线程 / 批 ${obj.optInt("n_threads_batch")}"
+    return stringResource(R.string.tuning_calibration_decode, rate("decode_tokens_per_sec")) +
+        " · " + stringResource(R.string.tuning_calibration_prefill, rate("prefill_tokens_per_sec")) +
+        " · " + stringResource(
+        R.string.tuning_calibration_threads,
+        obj.optInt("n_threads"),
+        obj.optInt("n_threads_batch"),
+    )
 }
 
 @Composable
@@ -684,7 +757,13 @@ private fun GroupHeader(
             FilterChip(
                 selected = manual,
                 onClick = { onManualChange(!manual) },
-                label = { Text(if (manual) "用户指定" else "自动") },
+                label = {
+                    Text(
+                        stringResource(
+                            if (manual) R.string.tuning_user_specified else R.string.common_auto,
+                        ),
+                    )
+                },
             )
         }
     }

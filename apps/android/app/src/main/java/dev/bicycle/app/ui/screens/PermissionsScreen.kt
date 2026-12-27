@@ -40,10 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.bicycle.app.ModelStorage
+import dev.bicycle.app.R
 import dev.bicycle.app.core.AppConfig
 import dev.bicycle.app.pairing.PairingStore
 import dev.bicycle.app.permissions.PermissionActions
@@ -111,33 +113,33 @@ fun PermissionsScreen(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionCard(
-            title = if (allGranted) "后台运行环境已完全就绪" else "建议完善后台保活权限",
+            title = stringResource(
+                if (allGranted) R.string.permissions_ready_title else R.string.permissions_improve_title,
+            ),
             icon = if (allGranted) Icons.Filled.CheckCircle else Icons.Filled.Security,
             iconTone = if (allGranted) Tone.Ok else Tone.Warn,
             highlighted = !allGranted,
             trailing = {
                 StatusChip(
-                    "$grantedCount / 3 已开启",
+                    stringResource(R.string.permissions_enabled_count, grantedCount),
                     tone = if (allGranted) Tone.Ok else Tone.Warn,
                 )
             },
         ) {
             Text(
-                if (allGranted) {
-                    "常驻通知、电池无限制与共享存储权限均已授予，熄屏期间可稳定维持 gRPC 心跳、模型下载与本地推理。"
-                } else {
-                    "手机作为推理节点需要在锁屏与后台长时间执行高负载计算，未授权的项目可能导致系统休眠断连。"
-                },
+                stringResource(
+                    if (allGranted) R.string.permissions_ready_detail else R.string.permissions_improve_detail,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        SectionCard("服务自启策略", icon = Icons.Filled.PowerSettingsNew) {
+        SectionCard(stringResource(R.string.permissions_section_autostart), icon = Icons.Filled.PowerSettingsNew) {
             SettingsRow(
                 icon = Icons.Filled.PowerSettingsNew,
-                title = "自动启动推理服务",
-                subtitle = "打开 App、系统开机或应用升级后自动连接已配对的路由端",
+                title = stringResource(R.string.permissions_autostart_title),
+                subtitle = stringResource(R.string.permissions_autostart_subtitle),
                 onClick = { setAutoStart(!autoStart) },
                 showChevron = false,
                 trailing = {
@@ -149,19 +151,22 @@ fun PermissionsScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        SectionCard("系统权限清单", icon = Icons.Filled.Notifications) {
+        SectionCard(stringResource(R.string.permissions_section_list), icon = Icons.Filled.Notifications) {
             PermissionRow(
                 icon = Icons.Filled.Notifications,
-                title = "常驻状态栏通知",
-                detail = when {
-                    notificationGranted ->
-                        "前台服务状态、同步进度及快捷停止/重连按钮显示在通知栏"
-                    notificationNeedsSettings ->
-                        "通知权限已被拒绝，请前往系统通知设置手动允许 Bicycle Worker 通知"
-                    else -> "Android 13+ 前台常驻服务必须开启通知权限"
-                },
+                title = stringResource(R.string.permissions_notification_title),
+                detail = stringResource(
+                    when {
+                        notificationGranted -> R.string.permissions_notification_detail_granted
+                        notificationNeedsSettings -> R.string.permissions_notification_detail_settings
+                        else -> R.string.permissions_notification_detail_required
+                    },
+                ),
                 granted = notificationGranted,
-                action = if (notificationNeedsSettings) "去设置" else "开启",
+                action = stringResource(
+                    if (notificationNeedsSettings) R.string.permissions_action_settings
+                    else R.string.permissions_action_enable,
+                ),
                 onAction = {
                     if (notificationNeedsSettings) {
                         openNotificationSettings(context)
@@ -175,27 +180,25 @@ fun PermissionsScreen(modifier: Modifier = Modifier) {
             HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
             PermissionRow(
                 icon = Icons.Filled.BatteryFull,
-                title = "电池优化白名单（无限制）",
-                detail = if (batteryUnrestricted) {
-                    "已加入省电白名单，锁屏后 CPU / Wi-Fi 不会被系统强制休眠"
-                } else {
-                    "强烈建议设为“不限制”，防止后台推理或模型同步被系统杀进程"
-                },
+                title = stringResource(R.string.permissions_battery_title),
+                detail = stringResource(
+                    if (batteryUnrestricted) R.string.permissions_battery_detail_granted
+                    else R.string.permissions_battery_detail_denied,
+                ),
                 granted = batteryUnrestricted,
-                action = "去设置",
+                action = stringResource(R.string.permissions_action_settings),
                 onAction = { requestBatteryUnrestricted(context) },
             )
             HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
             PermissionRow(
                 icon = Icons.Filled.Folder,
-                title = "共享存储访问",
-                detail = if (storageGranted) {
-                    "模型保存在公共目录 /sdcard/Bicycle/models，重装应用不丢失权重"
-                } else {
-                    "未开启：无法进入应用或启动模型同步，请先授权共享存储"
-                },
+                title = stringResource(R.string.permissions_storage_title),
+                detail = stringResource(
+                    if (storageGranted) R.string.permissions_storage_detail_granted
+                    else R.string.permissions_storage_detail_denied,
+                ),
                 granted = storageGranted,
-                action = "去授权",
+                action = stringResource(R.string.permissions_action_grant),
                 onAction = {
                     if (Build.VERSION.SDK_INT >= 30) {
                         ModelStorage.openAllFilesSettings(context)
@@ -231,7 +234,7 @@ private fun PermissionRow(
         showChevron = false,
         trailing = {
             if (granted) {
-                StatusChip("已就绪", Tone.Ok)
+                StatusChip(stringResource(R.string.permissions_status_ready), Tone.Ok)
             } else {
                 FilledTonalButton(
                     onClick = onAction,

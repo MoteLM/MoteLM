@@ -2,6 +2,7 @@ package dev.bicycle.app.state
 
 import android.content.Context
 import android.os.StatFs
+import dev.bicycle.app.R
 import dev.bicycle.app.core.AppConfig
 import org.json.JSONObject
 import java.io.File
@@ -39,20 +40,6 @@ data class DeleteModelResult(
     val code: String = "",
     val message: String = "",
 ) {
-    /** User-facing snackbar text for either outcome. */
-    val userMessage: String
-        get() = when {
-            ok -> "模型已删除"
-            code == "model_active" -> "模型正在使用中，请先卸载或切换到其他模型后再删除"
-            code == "model_syncing" -> "模型正在同步中，请等待同步结束后再删除"
-            code == "no_store" -> "当前没有可用的模型存储"
-            code == "not_running" -> "推理服务未运行，无法删除模型"
-            code == "invalid_id" -> "模型标识无效"
-            code == "io_error" && message.isNotEmpty() -> "删除模型文件失败：$message"
-            message.isNotEmpty() -> message
-            else -> "删除模型失败"
-        }
-
     companion object {
         fun parse(json: String): DeleteModelResult = runCatching {
             val obj = JSONObject(json)
@@ -65,6 +52,44 @@ data class DeleteModelResult(
             DeleteModelResult(ok = false, code = "internal", message = err.message.orEmpty())
         }
     }
+}
+
+/** Stable classification of a delete outcome, independent of UI language. */
+enum class DeleteModelMessage {
+    Deleted,
+    Active,
+    Syncing,
+    NoStore,
+    NotRunning,
+    InvalidId,
+    IoError,
+    Raw,
+    Failed,
+}
+
+fun DeleteModelResult.messageKind(): DeleteModelMessage = when {
+    ok -> DeleteModelMessage.Deleted
+    code == "model_active" -> DeleteModelMessage.Active
+    code == "model_syncing" -> DeleteModelMessage.Syncing
+    code == "no_store" -> DeleteModelMessage.NoStore
+    code == "not_running" -> DeleteModelMessage.NotRunning
+    code == "invalid_id" -> DeleteModelMessage.InvalidId
+    code == "io_error" && message.isNotEmpty() -> DeleteModelMessage.IoError
+    message.isNotEmpty() -> DeleteModelMessage.Raw
+    else -> DeleteModelMessage.Failed
+}
+
+/** User-facing, localized snackbar text for either outcome. */
+fun DeleteModelResult.userMessage(context: Context): String = when (messageKind()) {
+    DeleteModelMessage.Deleted -> context.getString(R.string.model_delete_deleted)
+    DeleteModelMessage.Active -> context.getString(R.string.model_delete_error_active)
+    DeleteModelMessage.Syncing -> context.getString(R.string.model_delete_error_syncing)
+    DeleteModelMessage.NoStore -> context.getString(R.string.model_delete_error_no_store)
+    DeleteModelMessage.NotRunning -> context.getString(R.string.model_delete_error_not_running)
+    DeleteModelMessage.InvalidId -> context.getString(R.string.model_delete_error_invalid_id)
+    DeleteModelMessage.IoError -> context.getString(R.string.model_delete_error_io, message)
+    DeleteModelMessage.Raw -> message
+    DeleteModelMessage.Failed -> context.getString(R.string.model_delete_error_failed)
 }
 
 /**

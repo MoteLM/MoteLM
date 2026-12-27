@@ -2,6 +2,8 @@ package dev.bicycle.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,11 +73,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.bicycle.app.R
 import dev.bicycle.app.core.EnginePrefs
 import dev.bicycle.app.permissions.PermissionActions
 import dev.bicycle.app.state.LocalModel
@@ -85,6 +89,7 @@ import dev.bicycle.app.state.RepoCatalog
 import dev.bicycle.app.state.RepoCatalogEntry
 import dev.bicycle.app.state.WorkerState
 import dev.bicycle.app.state.profileOf
+import dev.bicycle.app.state.userMessage
 import dev.bicycle.app.ui.UiMessages
 import dev.bicycle.app.ui.components.CompactSearchBar
 import dev.bicycle.app.ui.components.ConfirmDialog
@@ -104,16 +109,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal enum class LocalModelScope(val label: String) {
-    All("全部"),
-    Installed("已安装"),
-    Unready("未就绪"),
+internal enum class LocalModelScope(@param:StringRes val labelRes: Int) {
+    All(R.string.common_all),
+    Installed(R.string.common_installed),
+    Unready(R.string.common_not_ready),
 }
 
-internal enum class LocalModelOrder(val label: String) {
-    Recent("最近使用优先"),
-    Size("体积从大到小"),
-    Name("名称"),
+internal enum class LocalModelOrder(@param:StringRes val labelRes: Int) {
+    Recent(R.string.models_order_recent),
+    Size(R.string.models_order_size),
+    Name(R.string.models_order_name),
 }
 
 internal fun visibleLocalModels(
@@ -124,6 +129,7 @@ internal fun visibleLocalModels(
     query: String,
     scope: LocalModelScope,
     order: LocalModelOrder,
+    context: Context? = null,
 ): List<LocalModel> {
     val needle = query.trim()
     val filtered = models.filter { model ->
@@ -136,12 +142,13 @@ internal fun visibleLocalModels(
         if (needle.isEmpty()) return@filter true
         val profile = profileOf(model.id)
         val spec = catalogMeta[model.id]
+        val familyNote = profile.familyNoteRes?.let { context?.getString(it) }.orEmpty()
         model.id.contains(needle, ignoreCase = true) ||
             profile.displayName.contains(needle, ignoreCase = true) ||
             spec?.displayName?.contains(needle, ignoreCase = true) == true ||
             profile.quant.contains(needle, ignoreCase = true) ||
             spec?.quant?.contains(needle, ignoreCase = true) == true ||
-            profile.familyNote.contains(needle, ignoreCase = true)
+            familyNote.contains(needle, ignoreCase = true)
     }
     return when (order) {
         LocalModelOrder.Recent -> filtered.sortedWith(
@@ -193,7 +200,7 @@ fun ModelsScreen(
     val switchingModel = status.switchingModel
     val syncInFlight = status.sync?.phase in setOf("downloading", "verifying")
     val visibleModels = remember(
-        snapshot.models, catalogMeta, activeModel, defaultModel, query, scopeFilter, sortOrder,
+        snapshot.models, catalogMeta, activeModel, defaultModel, query, scopeFilter, sortOrder, context,
     ) {
         visibleLocalModels(
             models = snapshot.models,
@@ -203,6 +210,7 @@ fun ModelsScreen(
             query = query,
             scope = scopeFilter,
             order = sortOrder,
+            context = context,
         )
     }
     val installedCount = snapshot.models.count { it.installed }
@@ -234,13 +242,13 @@ fun ModelsScreen(
     }
 
     fun copyModelId(modelId: String) {
-        clipboard?.setPrimaryClip(ClipData.newPlainText("模型 ID", modelId))
-        UiMessages.show("已复制模型 ID：$modelId")
+        clipboard?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.models_clip_model_id), modelId))
+        UiMessages.show(context.getString(R.string.models_copied_model_id, modelId))
     }
 
     fun switchTo(model: LocalModel) {
         if (status.generating) {
-            UiMessages.show("正在生成回复，请稍后再切换模型")
+            UiMessages.show(context.getString(R.string.models_generating_cannot_switch))
             return
         }
         PermissionActions.switchModel(context, model.id)
@@ -253,9 +261,9 @@ fun ModelsScreen(
         if (WorkerService.running) PermissionActions.restartService(context)
         UiMessages.show(
             when {
-                next.isEmpty() -> "已取消启动预载模型"
-                WorkerService.running -> "已设为启动预载：$next，正在重启本机服务应用"
-                else -> "已设为启动预载：$next（下次启动服务时加载）"
+                next.isEmpty() -> context.getString(R.string.models_preload_cleared)
+                WorkerService.running -> context.getString(R.string.models_preload_set_restarting, next)
+                else -> context.getString(R.string.models_preload_set_next_start, next)
             },
         )
     }
@@ -302,7 +310,7 @@ fun ModelsScreen(
                         .padding(top = 4.dp, start = 2.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("本机模型", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.models_section_local), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "${visibleModels.size}/${snapshot.models.size}",
@@ -314,7 +322,7 @@ fun ModelsScreen(
                         IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(32.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Sort,
-                                contentDescription = "排序方式：${sortOrder.label}",
+                                contentDescription = stringResource(R.string.models_sort_by, stringResource(sortOrder.labelRes)),
                                 modifier = Modifier.size(19.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -322,7 +330,7 @@ fun ModelsScreen(
                         DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                             LocalModelOrder.entries.forEach { option ->
                                 DropdownMenuItem(
-                                    text = { Text(option.label) },
+                                    text = { Text(stringResource(option.labelRes)) },
                                     trailingIcon = {
                                         if (sortOrder == option) {
                                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -343,7 +351,7 @@ fun ModelsScreen(
                 CompactSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = "搜索本机模型名称、系列或量化…",
+                    placeholder = stringResource(R.string.models_search_placeholder),
                 )
             }
 
@@ -362,7 +370,10 @@ fun ModelsScreen(
                         FilterChip(
                             selected = scopeFilter == tab,
                             onClick = { scopeFilter = tab },
-                            label = { Text(if (count > 0) "${tab.label} $count" else tab.label) },
+                            label = {
+                                val tabLabel = stringResource(tab.labelRes)
+                                Text(if (count > 0) "$tabLabel $count" else tabLabel)
+                            },
                         )
                     }
                 }
@@ -373,23 +384,23 @@ fun ModelsScreen(
                     EmptyState(
                         icon = Icons.Filled.Memory,
                         title = when {
-                            query.isNotBlank() -> "没有匹配的本机模型"
-                            scopeFilter == LocalModelScope.Unready -> "没有未就绪的模型记录"
-                            else -> "本机还没有安装模型"
+                            query.isNotBlank() -> stringResource(R.string.models_empty_no_match_title)
+                            scopeFilter == LocalModelScope.Unready -> stringResource(R.string.models_empty_unready_title)
+                            else -> stringResource(R.string.models_empty_installed_title)
                         },
                         detail = if (query.isNotBlank()) {
-                            "换个关键词试试，或清空搜索条件。"
+                            stringResource(R.string.models_empty_match_detail)
                         } else {
-                            "前往「仓库」挑选模型，从 PC 局域网一键同步到本机。"
+                            stringResource(R.string.models_empty_installed_detail)
                         },
                         action = {
                             if (query.isNotBlank()) {
-                                OutlinedButton(onClick = { query = "" }) { Text("清空搜索") }
+                                OutlinedButton(onClick = { query = "" }) { Text(stringResource(R.string.common_clear_search)) }
                             } else {
                                 Button(onClick = onOpenRepo, shape = RoundedCornerShape(12.dp)) {
                                     Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("浏览模型仓库")
+                                    Text(stringResource(R.string.models_browse_repo))
                                 }
                             }
                         },
@@ -459,10 +470,14 @@ fun ModelsScreen(
     pendingDelete?.let { model ->
         val displayTitle = localDisplayName(model.id, catalogMeta[model.id])
         ConfirmDialog(
-            title = "删除本地模型？",
-            text = "即将从本机移除「$displayTitle」（释放约 ${formatBytes(model.sizeBytes)} 空间）。需要时可随时在「仓库」页重新同步。",
-            confirmLabel = if (deleting) "删除中…" else "确认删除",
-            dismissLabel = "取消",
+            title = stringResource(R.string.models_delete_dialog_title),
+            text = stringResource(
+                R.string.models_delete_dialog_text,
+                displayTitle,
+                formatBytes(model.sizeBytes),
+            ),
+            confirmLabel = if (deleting) stringResource(R.string.models_deleting) else stringResource(R.string.models_confirm_delete),
+            dismissLabel = stringResource(R.string.common_cancel),
             destructive = true,
             onDismiss = { if (!deleting) pendingDelete = null },
             onConfirm = {
@@ -481,12 +496,12 @@ fun ModelsScreen(
                                 defaultModel = ""
                             }
                             UiMessages.show(
-                                if (wasDefault && WorkerService.running) "已删除模型并清除启动预载设置"
-                                else "已删除模型：$displayTitle",
+                                if (wasDefault && WorkerService.running) context.getString(R.string.models_deleted_cleared_preload)
+                                else context.getString(R.string.models_deleted_named, displayTitle),
                             )
                             if (wasDefault && WorkerService.running) PermissionActions.restartService(context)
                         } else {
-                            UiMessages.show(result.userMessage)
+                            UiMessages.show(result.userMessage(context))
                         }
                         reload()
                     }
@@ -514,7 +529,7 @@ private fun RuntimeHero(
     val title = if (hasActive) {
         activeSpec?.displayName?.ifEmpty { null } ?: profile?.displayName.orEmpty()
     } else {
-        "当前未加载模型"
+        stringResource(R.string.models_no_model_loaded)
     }
     val quant = activeSpec?.quant?.ifEmpty { null } ?: profile?.quant.orEmpty()
     val detail = if (hasActive) {
@@ -523,15 +538,15 @@ private fun RuntimeHero(
             .joinToString(" · ")
             .ifEmpty { activeModelId }
     } else {
-        if (serviceRunning) "在下方已安装模型中选择一个立即加载" else "启动本机服务后，可加载模型承接推理任务"
+        if (serviceRunning) stringResource(R.string.models_pick_installed_hint) else stringResource(R.string.models_start_service_hint)
     }
 
     val (stateLabel, stateTone) = when {
-        switchingModel.isNotEmpty() -> "正在切换模型" to Tone.Warn
-        hasActive && generating -> "推理生成中" to Tone.Ok
-        hasActive -> "运行中" to Tone.Ok
-        serviceRunning -> "空闲待命" to Tone.Brand
-        else -> "服务未运行" to Tone.Neutral
+        switchingModel.isNotEmpty() -> stringResource(R.string.models_state_switching) to Tone.Warn
+        hasActive && generating -> stringResource(R.string.models_state_generating) to Tone.Ok
+        hasActive -> stringResource(R.string.common_running) to Tone.Ok
+        serviceRunning -> stringResource(R.string.models_state_idle) to Tone.Brand
+        else -> stringResource(R.string.models_state_service_stopped) to Tone.Neutral
     }
 
     Surface(
@@ -577,7 +592,7 @@ private fun RuntimeHero(
                 ) {
                     Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("推理参数", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.models_tuning_button), style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -628,7 +643,11 @@ private fun RuntimeHero(
                     tint = if (defaultLabel.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    if (defaultLabel.isNotEmpty()) "启动预载：$defaultLabel" else "启动预载：未指定（在模型详情中设置）",
+                    if (defaultLabel.isNotEmpty()) {
+                        stringResource(R.string.models_preload_active, defaultLabel)
+                    } else {
+                        stringResource(R.string.models_preload_none)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -675,7 +694,7 @@ private fun StorageStrip(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "存储配额",
+                        stringResource(R.string.models_storage_quota),
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
@@ -695,7 +714,12 @@ private fun StorageStrip(
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
                 Text(
-                    "已装 $installed 个 · 配额剩余 ${formatBytes(remaining)} · 磁盘可用 ${formatBytes(free)}",
+                    stringResource(
+                        R.string.models_storage_summary,
+                        installed,
+                        formatBytes(remaining),
+                        formatBytes(free),
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -704,7 +728,7 @@ private fun StorageStrip(
             }
             Icon(
                 Icons.Filled.ChevronRight,
-                contentDescription = "存储详情",
+                contentDescription = stringResource(R.string.models_storage_details),
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.outline,
             )
@@ -736,12 +760,12 @@ private fun LocalModelCard(
     ).filter { it.isNotEmpty() }.joinToString(" · ")
 
     val stateLabel = when {
-        active -> "运行中"
-        switching -> "切换中"
-        model.state == "syncing" || syncInFlight -> "同步中"
-        model.state == "failed" -> "同步失败"
-        model.state == "evicted" -> "已淘汰"
-        model.installed -> "已就绪"
+        active -> stringResource(R.string.common_running)
+        switching -> stringResource(R.string.models_state_switching_short)
+        model.state == "syncing" || syncInFlight -> stringResource(R.string.models_state_syncing)
+        model.state == "failed" -> stringResource(R.string.models_state_sync_failed)
+        model.state == "evicted" -> stringResource(R.string.models_state_evicted)
+        model.installed -> stringResource(R.string.models_state_ready)
         else -> model.state
     }
     val stateTone = when {
@@ -803,12 +827,12 @@ private fun LocalModelCard(
                     ) {
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("加载", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.models_load), style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 Icon(
                     Icons.Filled.ChevronRight,
-                    contentDescription = "模型详情",
+                    contentDescription = stringResource(R.string.models_details),
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.outline,
                 )
@@ -834,10 +858,10 @@ private fun LocalModelCard(
                         modifier = Modifier.size(13.dp),
                         tint = MaterialTheme.colorScheme.primary,
                     )
-                    Text("启动预载", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.models_preload_badge), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 } else if (model.lastUsed > 0 && model.installed) {
                     Text(
-                        "· ${formatRelativeTime(model.lastUsed)}使用",
+                        stringResource(R.string.models_last_used, formatRelativeTime(model.lastUsed)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -854,7 +878,7 @@ private fun LocalModelCard(
                 )
             } else if (model.state == "failed") {
                 Text(
-                    "模型文件未就绪，可在「仓库」页重新同步",
+                    stringResource(R.string.models_file_not_ready),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -927,14 +951,20 @@ private fun LocalModelDetailSheet(
                         )
                         Icon(
                             Icons.Filled.ContentCopy,
-                            contentDescription = "复制模型 ID",
+                            contentDescription = stringResource(R.string.models_copy_model_id),
                             modifier = Modifier.size(13.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 StatusChip(
-                    text = if (active) "运行中" else if (model.installed) "已安装" else "未就绪",
+                    text = if (active) {
+                        stringResource(R.string.common_running)
+                    } else if (model.installed) {
+                        stringResource(R.string.common_installed)
+                    } else {
+                        stringResource(R.string.common_not_ready)
+                    },
                     tone = if (active || model.installed) Tone.Ok else Tone.Neutral,
                 )
             }
@@ -947,7 +977,7 @@ private fun LocalModelDetailSheet(
                 ) {
                     Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("模型正在运行 · 查看推理参数与优化")
+                    Text(stringResource(R.string.models_running_open_tuning))
                 }
                 model.installed -> Button(
                     onClick = onSwitch,
@@ -961,7 +991,10 @@ private fun LocalModelDetailSheet(
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text(if (switching) "正在加载模型…" else "立即加载并切换到此模型")
+                    Text(
+                        if (switching) stringResource(R.string.models_loading_model)
+                        else stringResource(R.string.models_load_and_switch),
+                    )
                 }
                 else -> Button(
                     onClick = onOpenRepo,
@@ -970,7 +1003,7 @@ private fun LocalModelDetailSheet(
                 ) {
                     Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("前往仓库同步此模型")
+                    Text(stringResource(R.string.models_go_repo_sync))
                 }
             }
 
@@ -983,24 +1016,34 @@ private fun LocalModelDetailSheet(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    InfoRow("模型体积", formatBytes(model.sizeBytes), mono = true)
-                    if (quant.isNotEmpty()) InfoRow("量化精度", quant, mono = true)
+                    InfoRow(stringResource(R.string.models_info_size), formatBytes(model.sizeBytes), mono = true)
+                    if (quant.isNotEmpty()) InfoRow(stringResource(R.string.models_info_quant), quant, mono = true)
                     if (catalogSpec?.formattedParams?.isNotEmpty() == true) {
-                        InfoRow("参数规模", catalogSpec.formattedParams, mono = true)
+                        InfoRow(stringResource(R.string.models_info_params), catalogSpec.formattedParams, mono = true)
                     }
                     if (catalogSpec?.formattedCtxMax?.isNotEmpty() == true) {
-                        InfoRow("上下文窗口", catalogSpec.formattedCtxMax, mono = true)
+                        InfoRow(stringResource(R.string.models_info_context), catalogSpec.formattedCtxMax, mono = true)
                     }
                     InfoRow(
-                        label = "SHA-256 校验",
-                        value = if (model.verified) "已通过" else "未校验",
+                        label = stringResource(R.string.models_info_sha256),
+                        value = if (model.verified) {
+                            stringResource(R.string.models_sha256_passed)
+                        } else {
+                            stringResource(R.string.models_sha256_unverified)
+                        },
                         valueColor = if (model.verified) tokens.ok else MaterialTheme.colorScheme.onSurface,
                     )
                     InfoRow(
-                        label = "最近使用",
-                        value = if (model.lastUsed > 0) formatRelativeTime(model.lastUsed) else "尚未使用",
+                        label = stringResource(R.string.models_info_last_used),
+                        value = if (model.lastUsed > 0) {
+                            formatRelativeTime(model.lastUsed)
+                        } else {
+                            stringResource(R.string.models_never_used)
+                        },
                     )
-                    if (profile.familyNote.isNotEmpty()) InfoRow("模型系列", profile.familyNote)
+                    profile.familyNoteRes?.let { noteRes ->
+                        InfoRow(stringResource(R.string.models_info_family), stringResource(noteRes))
+                    }
                 }
             }
 
@@ -1015,9 +1058,13 @@ private fun LocalModelDetailSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("启动时预载此模型", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.models_preload_toggle_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            if (isDefault) "已开启 · 修改设置将重启本机服务以应用" else "Worker 服务启动时自动加载（应用时会重启本机服务）",
+                            if (isDefault) {
+                                stringResource(R.string.models_preload_toggle_on)
+                            } else {
+                                stringResource(R.string.models_preload_toggle_hint)
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1042,7 +1089,7 @@ private fun LocalModelDetailSheet(
                 ) {
                     Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("复制 ID")
+                    Text(stringResource(R.string.models_copy_id))
                 }
                 TextButton(
                     onClick = onDelete,
@@ -1052,12 +1099,12 @@ private fun LocalModelDetailSheet(
                 ) {
                     Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("删除模型")
+                    Text(stringResource(R.string.models_delete_model))
                 }
             }
             if (!canDelete) {
                 Text(
-                    "运行中、正在切换或正在同步的模型不可删除。",
+                    stringResource(R.string.models_delete_blocked_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 20.dp),

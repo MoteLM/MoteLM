@@ -56,10 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.bicycle.app.R
 import dev.bicycle.app.state.AppLog
 import dev.bicycle.app.ui.UiMessages
 import dev.bicycle.app.ui.components.ConfirmDialog
@@ -129,12 +131,12 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("搜索日志关键字或模块…") },
+                        placeholder = { Text(stringResource(R.string.logs_search_placeholder)) },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
                                 IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_clear_search))
                                 }
                             }
                         },
@@ -146,7 +148,7 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                         onClick = { copyLogs(context, filtered) },
                         enabled = filtered.isNotEmpty(),
                     ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "复制筛选日志")
+                        Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.logs_copy_filtered))
                     }
                     IconButton(
                         onClick = { confirmClear = true },
@@ -154,7 +156,7 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                     ) {
                         Icon(
                             Icons.Filled.DeleteSweep,
-                            contentDescription = "清空日志",
+                            contentDescription = stringResource(R.string.logs_clear_logs),
                             tint = if (entries.isNotEmpty()) {
                                 MaterialTheme.colorScheme.error
                             } else {
@@ -171,7 +173,7 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LevelChip("全部", entries.size, level == null) { level = null }
+                    LevelChip(stringResource(R.string.common_all), entries.size, level == null) { level = null }
                     AppLog.Level.entries.forEach { item ->
                         LevelChip(
                             label = levelName(item),
@@ -181,7 +183,7 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                     }
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        "内存上限 ${AppLog.CAPACITY} 条",
+                        stringResource(R.string.logs_capacity_limit, AppLog.CAPACITY),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -199,12 +201,12 @@ fun LogsScreen(modifier: Modifier = Modifier) {
             ) {
                 EmptyState(
                     icon = Icons.Filled.Terminal,
-                    title = if (entries.isEmpty()) "暂无运行日志" else "没有匹配的日志",
-                    detail = if (entries.isEmpty()) {
-                        "配对连接、模型同步、llama.cpp 推理及 Rust tracing 事件会实时记录在这里。"
-                    } else {
-                        "尝试切换日志级别或清空搜索关键词。"
-                    },
+                    title = stringResource(
+                        if (entries.isEmpty()) R.string.logs_empty_title else R.string.logs_no_match_title,
+                    ),
+                    detail = stringResource(
+                        if (entries.isEmpty()) R.string.logs_empty_detail else R.string.logs_no_match_detail,
+                    ),
                     action = if (level != null || needle.isNotEmpty()) {
                         {
                             OutlinedButton(
@@ -213,7 +215,7 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                                     query = ""
                                 },
                             ) {
-                                Text("重置筛选")
+                                Text(stringResource(R.string.logs_reset_filters))
                             }
                         }
                     } else {
@@ -244,7 +246,7 @@ fun LogsScreen(modifier: Modifier = Modifier) {
                         icon = {
                             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
                         },
-                        text = { Text("最新日志") },
+                        text = { Text(stringResource(R.string.logs_latest)) },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier
@@ -258,14 +260,14 @@ fun LogsScreen(modifier: Modifier = Modifier) {
 
     if (confirmClear) {
         ConfirmDialog(
-            title = "清空内存日志？",
-            text = "将清空当前内存环形缓冲区中的 ${entries.size} 条记录，清空后不可恢复。",
-            confirmLabel = "清空",
+            title = stringResource(R.string.logs_clear_confirm_title),
+            text = stringResource(R.string.logs_clear_confirm_text, entries.size),
+            confirmLabel = stringResource(R.string.common_clear),
             destructive = true,
             onConfirm = {
                 confirmClear = false
                 AppLog.clear()
-                UiMessages.show("已清空运行日志")
+                UiMessages.show(context.getString(R.string.logs_cleared))
             },
             onDismiss = { confirmClear = false },
         )
@@ -281,24 +283,25 @@ private fun LevelChip(label: String, count: Int, selected: Boolean, onClick: () 
     )
 }
 
+@Composable
 private fun levelName(level: AppLog.Level): String = when (level) {
-    AppLog.Level.INFO -> "信息"
-    AppLog.Level.WARN -> "警告"
-    AppLog.Level.ERROR -> "错误"
+    AppLog.Level.INFO -> stringResource(R.string.logs_level_info)
+    AppLog.Level.WARN -> stringResource(R.string.logs_level_warn)
+    AppLog.Level.ERROR -> stringResource(R.string.logs_level_error)
 }
 
 private fun copyLogs(context: Context, entries: List<AppLog.Entry>) {
     if (entries.isEmpty()) return
     val text = entries.joinToString("\n") { it.line() }
     context.getSystemService(ClipboardManager::class.java)
-        ?.setPrimaryClip(ClipData.newPlainText("Bicycle 日志", text))
-    UiMessages.show("已复制 ${entries.size} 条日志")
+        ?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.logs_clip_label), text))
+    UiMessages.show(context.getString(R.string.logs_copied_count, entries.size))
 }
 
 private fun copySingleEntry(context: Context, entry: AppLog.Entry) {
     context.getSystemService(ClipboardManager::class.java)
-        ?.setPrimaryClip(ClipData.newPlainText("Bicycle 单条日志", entry.line()))
-    UiMessages.show("已复制该条日志")
+        ?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.logs_clip_single_label), entry.line()))
+    UiMessages.show(context.getString(R.string.logs_copied_single))
 }
 
 @Composable
@@ -368,7 +371,7 @@ private fun ConsoleLogRow(
                     ) {
                         Icon(
                             Icons.Filled.ContentCopy,
-                            contentDescription = "复制此条日志",
+                            contentDescription = stringResource(R.string.logs_copy_this_entry),
                             modifier = Modifier.size(13.dp),
                             tint = MaterialTheme.colorScheme.outline,
                         )

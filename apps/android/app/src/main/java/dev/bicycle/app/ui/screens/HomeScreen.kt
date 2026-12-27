@@ -72,12 +72,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.bicycle.app.R
 import dev.bicycle.app.core.AppConfig
 import dev.bicycle.app.core.EnginePrefs
 import dev.bicycle.app.pairing.PairingController
@@ -156,7 +158,7 @@ fun HomeScreen(
         } else {
             PermissionActions.startOrRestartService(context)
             WorkerState.refreshStatic(context)
-            UiMessages.show("配对成功，正在连接路由端…")
+            UiMessages.show(context.getString(R.string.home_pairing_success))
         }
     }
 
@@ -210,7 +212,7 @@ fun HomeScreen(
                 onOpenTuning = onOpenTuning,
             )
 
-            SectionHeader("实时遥测")
+            SectionHeader(stringResource(R.string.home_telemetry_header))
             TelemetryBentoGrid(status = status)
         }
 
@@ -249,14 +251,14 @@ private fun UnpairedOnboardingHero(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         BicycleLogoMark(size = 42.dp)
-                        StatusChip("等待接入局域网路由", Tone.Brand, withDot = true)
+                        StatusChip(stringResource(R.string.home_unpaired_chip), Tone.Brand, withDot = true)
                     }
                     Text(
-                        "将手机接入 Bicycle 推理集群",
+                        stringResource(R.string.home_unpaired_title),
                         style = MaterialTheme.typography.headlineSmall,
                     )
                     Text(
-                        "与 PC 控制台配对后，自动在局域网同步 GGUF 模型并在本地运行 llama.cpp 推理服务。",
+                        stringResource(R.string.home_unpaired_body),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -273,7 +275,7 @@ private fun UnpairedOnboardingHero(
                 ) {
                     Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("扫描 PC 配对二维码", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.home_scan_qr_button), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
                     onClick = onOpenConnect,
@@ -282,7 +284,7 @@ private fun UnpairedOnboardingHero(
                 ) {
                     Icon(Icons.Filled.WifiFind, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("局域网发现 / 手动输入配对")
+                    Text(stringResource(R.string.home_lan_or_manual_pairing))
                 }
             }
         }
@@ -291,10 +293,22 @@ private fun UnpairedOnboardingHero(
 
 @Composable
 private fun OnboardingStepsCard() {
-    SectionCard(title = "三步快速开始", icon = Icons.Filled.Hub) {
-        StepItem("1", "打开 PC 端控制台", "进入「设备」页，点击显示配对二维码或确保同一 Wi-Fi 在线。")
-        StepItem("2", "扫码或局域网一键绑定", "自动交换设备令牌并固定 TLS 证书指纹，后续断线自动重连。")
-        StepItem("3", "分配模型并开始推理", "在 PC 端选择模型下发到本机，对外提供 OpenAI / Anthropic 接口。")
+    SectionCard(title = stringResource(R.string.home_steps_title), icon = Icons.Filled.Hub) {
+        StepItem(
+            "1",
+            stringResource(R.string.home_step1_title),
+            stringResource(R.string.home_step1_detail),
+        )
+        StepItem(
+            "2",
+            stringResource(R.string.home_step2_title),
+            stringResource(R.string.home_step2_detail),
+        )
+        StepItem(
+            "3",
+            stringResource(R.string.home_step3_title),
+            stringResource(R.string.home_step3_detail),
+        )
     }
 }
 
@@ -343,21 +357,21 @@ private fun ReadinessCheckCard(
     val readyCount = listOf(notificationGranted, batteryUnrestricted, storageGranted).count { it }
     val allReady = readyCount == 3
     SectionCard(
-        title = "后台常驻准备度",
+        title = stringResource(R.string.home_readiness_title),
         icon = Icons.Filled.Security,
         iconTone = if (allReady) Tone.Ok else Tone.Warn,
         trailing = {
             StatusChip(
-                text = "$readyCount / 3 已就绪",
+                text = stringResource(R.string.home_readiness_count, readyCount),
                 tone = if (allReady) Tone.Ok else Tone.Warn,
             )
         },
     ) {
         Text(
             if (allReady) {
-                "通知、电池无限制与共享存储权限均已就绪，熄屏后台也能稳定执行长时推理。"
+                stringResource(R.string.home_readiness_ready_detail)
             } else {
-                "建议开启通知与电池“不限制”权限，避免锁屏后系统休眠中断大模型生成。"
+                stringResource(R.string.home_readiness_todo_detail)
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -368,7 +382,7 @@ private fun ReadinessCheckCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text("配置后台保活与权限")
+                Text(stringResource(R.string.home_configure_background_permissions))
             }
         }
     }
@@ -387,27 +401,47 @@ private fun NodeLinkHeroCard(
     var confirmStop by remember { mutableStateOf(false) }
 
     val headline = when {
-        status.generating -> "正在执行推理任务"
-        status.online && status.llmConnected -> "已连接 · 推理就绪"
-        status.online -> "已连接路由端"
-        status.serviceRunning && !status.sessionRunning -> "推理会话未运行"
-        status.serviceRunning && status.failedAttempts > 0 -> "正在重连路由端…"
-        status.serviceRunning -> "正在连接路由端…"
-        else -> "推理服务已停止"
+        status.generating -> stringResource(R.string.home_headline_generating)
+        status.online && status.llmConnected -> stringResource(R.string.home_headline_connected_ready)
+        status.online -> stringResource(R.string.home_headline_connected)
+        status.serviceRunning && !status.sessionRunning ->
+            stringResource(R.string.home_headline_session_not_running)
+        status.serviceRunning && status.failedAttempts > 0 ->
+            stringResource(R.string.home_headline_reconnecting)
+        status.serviceRunning -> stringResource(R.string.home_headline_connecting)
+        else -> stringResource(R.string.home_headline_service_stopped)
     }
+    val endpointNotConfigured = stringResource(R.string.home_endpoint_not_configured)
+    val endpointNotConfiguredAddress = stringResource(R.string.home_endpoint_not_configured_address)
     val subline = when {
         status.generating ->
-            "流式输出中（已生成 ${status.generatingTokens} tokens）· ${status.routerName.ifEmpty { "Bicycle Router" }}"
+            stringResource(
+                R.string.home_subline_generating,
+                status.generatingTokens,
+                status.routerName.ifEmpty { "Bicycle Router" },
+            )
         status.online && status.llmConnected ->
-            "与 ${status.routerName.ifEmpty { "Bicycle Router" }} 保持加密连接，随时响应调度"
+            stringResource(
+                R.string.home_subline_connected,
+                status.routerName.ifEmpty { "Bicycle Router" },
+            )
         status.online ->
-            "已连上 ${status.routerName.ifEmpty { "Bicycle Router" }} · 正在等待 :llm 引擎绑定"
+            stringResource(
+                R.string.home_subline_waiting_llm,
+                status.routerName.ifEmpty { "Bicycle Router" },
+            )
         status.serviceRunning && status.failedAttempts > 0 ->
-            "目标地址 ${status.endpoint.ifEmpty { "未配置" }}"
+            stringResource(
+                R.string.home_subline_reconnect_target,
+                status.endpoint.ifEmpty { endpointNotConfigured },
+            )
         status.serviceRunning ->
-            "正在握手 ${status.endpoint.ifEmpty { "未配置地址" }}"
+            stringResource(
+                R.string.home_subline_handshaking,
+                status.endpoint.ifEmpty { endpointNotConfiguredAddress },
+            )
         else ->
-            "点击下方「启动推理服务」以重新上线接单"
+            stringResource(R.string.home_subline_start_hint)
     }
 
     val tone = when {
@@ -502,7 +536,7 @@ private fun NodeLinkHeroCard(
                     }
                     Icon(
                         Icons.Filled.ChevronRight,
-                        contentDescription = "配对与连接详情",
+                        contentDescription = stringResource(R.string.home_pairing_details_content_desc),
                         tint = MaterialTheme.colorScheme.outline,
                     )
                 }
@@ -512,7 +546,7 @@ private fun NodeLinkHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StatusChip("本机 · $clientName", Tone.Neutral)
+                    StatusChip(stringResource(R.string.home_local_node_chip, clientName), Tone.Neutral)
                     if (status.endpoint.isNotEmpty()) {
                         StatusChip(
                             status.endpoint.removePrefix("http://").removePrefix("https://"),
@@ -550,32 +584,32 @@ private fun NodeLinkHeroCard(
                             tint = MaterialTheme.colorScheme.error,
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("停止服务")
+                        Text(stringResource(R.string.home_stop_service))
                     }
                     FilledTonalButton(
                         onClick = {
                             PermissionActions.restartService(context)
-                            UiMessages.show("正在重新连接路由端…")
+                            UiMessages.show(context.getString(R.string.home_headline_reconnecting))
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("重新连接")
+                        Text(stringResource(R.string.home_reconnect_button))
                     }
                 } else {
                     Button(
                         onClick = {
                             PermissionActions.startService(context)
-                            UiMessages.show("正在启动推理服务…")
+                            UiMessages.show(context.getString(R.string.home_starting_service))
                         },
                         modifier = Modifier.fillMaxWidth().height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("启动推理服务", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.home_start_service), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -584,14 +618,14 @@ private fun NodeLinkHeroCard(
 
     if (confirmStop) {
         ConfirmDialog(
-            title = "停止推理服务？",
-            text = "正在进行的生成会中断，手机将下线并不再接受 PC 端的调度请求，直到重新启动服务。",
-            confirmLabel = "停止服务",
+            title = stringResource(R.string.home_stop_service_dialog_title),
+            text = stringResource(R.string.home_stop_service_dialog_text),
+            confirmLabel = stringResource(R.string.home_stop_service),
             destructive = true,
             onConfirm = {
                 confirmStop = false
                 WorkerService.stop(context)
-                UiMessages.show("推理服务已停止")
+                UiMessages.show(context.getString(R.string.home_service_stopped_toast))
             },
             onDismiss = { confirmStop = false },
         )
@@ -613,14 +647,14 @@ private fun ActiveEngineCard(
 ) {
     val loaded = status.activeModel.isNotEmpty() && status.llmConnected
     val chip = when {
-        status.generating -> "生成中" to Tone.Ok
-        loaded -> "已驻留内存" to Tone.Ok
-        status.llmConnected -> "引擎待命" to Tone.Neutral
-        else -> ":llm 未就绪" to Tone.Neutral
+        status.generating -> stringResource(R.string.home_engine_chip_generating) to Tone.Ok
+        loaded -> stringResource(R.string.home_engine_chip_loaded) to Tone.Ok
+        status.llmConnected -> stringResource(R.string.home_engine_chip_standby) to Tone.Neutral
+        else -> stringResource(R.string.home_engine_chip_llm_not_ready) to Tone.Neutral
     }
 
     SectionCard(
-        title = "推理引擎与模型",
+        title = stringResource(R.string.home_engine_title),
         icon = Icons.Filled.Memory,
         iconTone = if (loaded) Tone.Ok else Tone.Brand,
         trailing = { StatusChip(chip.first, chip.second, withDot = status.generating || loaded) },
@@ -666,13 +700,16 @@ private fun ActiveEngineCard(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "当前未加载模型",
+                    stringResource(R.string.home_no_model_loaded),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 val defaultHint = if (defaultModel.isNotEmpty()) {
-                    "默认预载模型：${profileOf(defaultModel).displayName}（服务启动后自动装入内存）"
+                    stringResource(
+                        R.string.home_default_model_hint,
+                        profileOf(defaultModel).displayName,
+                    )
                 } else {
-                    "可在「仓库」拉取新模型、在「模型」页设为默认预载，或由 PC 控制台按需下发。"
+                    stringResource(R.string.home_no_default_model_hint)
                 }
                 Text(
                     defaultHint,
@@ -695,7 +732,7 @@ private fun ActiveEngineCard(
             ) {
                 Icon(Icons.Filled.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("本机模型")
+                Text(stringResource(R.string.home_nav_models))
             }
             TextButton(
                 onClick = onOpenRepo,
@@ -703,7 +740,7 @@ private fun ActiveEngineCard(
             ) {
                 Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("模型仓库")
+                Text(stringResource(R.string.home_nav_repo))
             }
             TextButton(
                 onClick = onOpenTuning,
@@ -711,7 +748,7 @@ private fun ActiveEngineCard(
             ) {
                 Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("参数调优")
+                Text(stringResource(R.string.home_nav_tuning))
             }
         }
     }
@@ -723,13 +760,14 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
     val speedValue = when {
         status.generating -> "⚡ ${status.generatingTokens} tok"
         status.lastTokPerSec > 0.0 -> String.format(Locale.US, "%.1f tok/s", status.lastTokPerSec)
-        else -> "待命"
+        else -> stringResource(R.string.home_speed_idle)
     }
     val speedDetail = when {
-        status.generating -> "正在流式解码输出…"
-        status.lastTtftMs > 0 -> "上次首字延迟 ${status.lastTtftMs} ms"
-        status.online -> "等待 PC 路由调度任务"
-        else -> "连接路由后开始统计"
+        status.generating -> stringResource(R.string.home_speed_decoding)
+        status.lastTtftMs > 0 ->
+            stringResource(R.string.home_speed_last_ttft, status.lastTtftMs)
+        status.online -> stringResource(R.string.home_speed_waiting_router)
+        else -> stringResource(R.string.home_speed_connect_hint)
     }
 
     val ramUsed = (status.ramTotalBytes - status.ramFreeBytes).coerceAtLeast(0L)
@@ -739,14 +777,14 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
         null
     }
     val ramValue = if (status.ramTotalBytes > 0L) {
-        "${formatBytes(status.ramFreeBytes)} 可用"
+        stringResource(R.string.home_ram_available, formatBytes(status.ramFreeBytes))
     } else {
-        "${status.cpuCores} 核"
+        stringResource(R.string.home_cpu_cores, status.cpuCores)
     }
     val ramDetail = if (status.ramTotalBytes > 0L) {
-        "总计 ${formatBytes(status.ramTotalBytes)} · ${status.cpuCores} 核 CPU"
+        stringResource(R.string.home_ram_detail, formatBytes(status.ramTotalBytes), status.cpuCores)
     } else {
-        "本地 CPU 推理后端"
+        stringResource(R.string.home_cpu_inference_backend)
     }
 
     val batteryLow = status.batteryPercent in 1..20 && !status.batteryCharging
@@ -757,14 +795,15 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
         tempWarn || status.batteryPercent in 21..35 -> Tone.Warn
         else -> Tone.Ok
     }
+    val chargingSuffix = stringResource(R.string.home_charging_suffix)
     val powerValue = buildString {
         append("${status.batteryPercent}%")
-        if (status.batteryCharging) append(" 充电中")
+        if (status.batteryCharging) append(chargingSuffix)
     }
     val powerDetail = if (status.temperatureC > 0f) {
-        String.format(Locale.US, "电池温度 %.1f °C", status.temperatureC)
+        stringResource(R.string.home_battery_temp, status.temperatureC)
     } else {
-        "电池状态正常"
+        stringResource(R.string.home_battery_normal)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -774,7 +813,7 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
         ) {
             BentoMetricTile(
                 icon = Icons.Filled.Speed,
-                label = "推理速率",
+                label = stringResource(R.string.home_metric_speed),
                 value = speedValue,
                 detail = speedDetail,
                 tone = if (status.generating || status.lastTokPerSec > 0) Tone.Ok else Tone.Brand,
@@ -783,9 +822,9 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
             )
             BentoMetricTile(
                 icon = Icons.Filled.Forum,
-                label = "本次会话生成",
-                value = "${status.totalRequests} 次",
-                detail = "累计输出 ${status.totalTokensGenerated} tokens",
+                label = stringResource(R.string.home_metric_session_requests),
+                value = stringResource(R.string.home_requests_count, status.totalRequests),
+                detail = stringResource(R.string.home_tokens_detail, status.totalTokensGenerated),
                 tone = Tone.Brand,
                 monoValue = true,
                 modifier = Modifier.weight(1f),
@@ -797,7 +836,7 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
         ) {
             BentoMetricTile(
                 icon = Icons.Filled.DeveloperBoard,
-                label = "可用内存",
+                label = stringResource(R.string.home_metric_ram),
                 value = ramValue,
                 detail = ramDetail,
                 tone = if ((ramRatio ?: 0f) > 0.88f) Tone.Warn else Tone.Brand,
@@ -806,7 +845,7 @@ private fun TelemetryBentoGrid(status: WorkerStatus) {
             )
             BentoMetricTile(
                 icon = if (status.batteryCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryFull,
-                label = "电量与温控",
+                label = stringResource(R.string.home_metric_power),
                 value = powerValue,
                 detail = powerDetail,
                 tone = powerTone,
@@ -832,9 +871,9 @@ private fun HealthAdvisoryBanner(
     val shape = RoundedCornerShape(14.dp)
 
     val message = when {
-        tempHigh -> "电池温度偏高（≥44°C），建议取下保护壳改善散热或暂停高负载生成。"
-        batteryLow -> "电量低于 20% 且未连接充电器，长时推理可能被系统省电策略中断。"
-        else -> "尚未解除系统「电池优化」，锁屏后后台推理与局域网同步可能被挂起。"
+        tempHigh -> stringResource(R.string.home_advisory_temp_high)
+        batteryLow -> stringResource(R.string.home_advisory_battery_low)
+        else -> stringResource(R.string.home_advisory_battery_optimization)
     }
 
     Row(
@@ -862,7 +901,7 @@ private fun HealthAdvisoryBanner(
         )
         if (!batteryUnrestricted) {
             Text(
-                "去开启",
+                stringResource(R.string.home_advisory_enable_action),
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = fg,
             )
@@ -890,8 +929,13 @@ private fun RuntimeFooter(status: WorkerStatus) {
             },
         )
         Spacer(Modifier.width(6.dp))
+        val runtimeLabel = if (status.nativeAvailable) {
+            stringResource(R.string.home_runtime_loaded)
+        } else {
+            stringResource(R.string.home_runtime_preview_only)
+        }
         val runtimeText = buildString {
-            append(if (status.nativeAvailable) "Rust 引擎已加载" else "仅 UI 预览模式（未编译 Rust 库）")
+            append(runtimeLabel)
             if (status.version.isNotEmpty()) {
                 append(" · ")
                 append(status.version)

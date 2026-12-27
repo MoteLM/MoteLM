@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Plain platform theme: the UI is Compose, no AppCompat needed. -->
-    <style name="Theme.Bicycle" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <!-- AppCompat parent so AppCompatDelegate can apply per-app locales on
+         Android 12 and lower; all visible UI is still Compose. -->
+    <style name="Theme.Bicycle" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:windowBackground">#FFF4F6FB</item>
+    </style>
+
+    <style name="Theme.Bicycle.Scanner" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#FF000000</item>
     </style>
 </resources>

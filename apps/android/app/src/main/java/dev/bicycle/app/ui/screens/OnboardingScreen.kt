@@ -56,12 +56,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.bicycle.app.ModelStorage
+import dev.bicycle.app.R
 import dev.bicycle.app.core.AppConfig
 import dev.bicycle.app.pairing.PairingController
 import dev.bicycle.app.pairing.PairingStore
@@ -168,14 +170,14 @@ fun OnboardingScreen(
 
             if (alreadyCompleted) {
                 SectionCard(
-                    title = "共享存储权限已失效",
+                    title = stringResource(R.string.onboarding_storage_revoked_title),
                     icon = Icons.Filled.Security,
                     iconTone = Tone.Warn,
                     highlighted = true,
-                    trailing = { StatusChip("需要重新授权", Tone.Warn) },
+                    trailing = { StatusChip(stringResource(R.string.onboarding_reauth_needed), Tone.Warn) },
                 ) {
                     Text(
-                        "推理服务已暂停。模型固定保存在公共目录中，重新开启共享存储权限后会自动继续进入应用。",
+                        stringResource(R.string.onboarding_storage_revoked_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -188,17 +190,21 @@ fun OnboardingScreen(
                 )
             }
 
-            SectionHeader("必需授权")
+            SectionHeader(stringResource(R.string.onboarding_required_permissions_header))
             PermissionGuideCard(
                 icon = Icons.Filled.Folder,
-                title = "共享存储访问（必需）",
+                title = stringResource(R.string.onboarding_shared_storage_title),
                 granted = storageGranted,
-                grantedLabel = "已授权",
-                actionLabel = if (Build.VERSION.SDK_INT >= 30) "去开启所有文件访问" else "授权存储权限",
-                detail = if (storageGranted) {
-                    "模型将保存在公共目录，更新或卸载重装 App 都不会丢失权重。"
+                grantedLabel = stringResource(R.string.onboarding_storage_granted_label),
+                actionLabel = if (Build.VERSION.SDK_INT >= 30) {
+                    stringResource(R.string.onboarding_action_grant_all_files)
                 } else {
-                    "模型权重体积很大，需要保存到公共目录。未授权前无法进入应用、启动推理服务或同步模型。"
+                    stringResource(R.string.onboarding_action_grant_storage)
+                },
+                detail = if (storageGranted) {
+                    stringResource(R.string.onboarding_storage_granted_detail)
+                } else {
+                    stringResource(R.string.onboarding_storage_required_detail)
                 },
                 extra = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -226,9 +232,9 @@ fun OnboardingScreen(
                         }
                         Text(
                             if (Build.VERSION.SDK_INT >= 30) {
-                                "将打开系统的「所有文件访问权限」页面，请找到 Bicycle Worker 并允许。"
+                                stringResource(R.string.onboarding_all_files_hint)
                             } else {
-                                "请在系统弹窗中允许读写存储空间。"
+                                stringResource(R.string.onboarding_legacy_storage_hint)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -251,20 +257,24 @@ fun OnboardingScreen(
             )
 
             if (!alreadyCompleted) {
-                SectionHeader("推荐设置（可稍后开启）")
+                SectionHeader(stringResource(R.string.onboarding_recommended_settings_header))
                 PermissionGuideCard(
                     icon = Icons.Filled.Notifications,
-                    title = "常驻状态栏通知",
+                    title = stringResource(R.string.onboarding_notification_title),
                     granted = notificationGranted,
-                    grantedLabel = "已开启",
-                    actionLabel = if (notificationNeedsSettings) "打开系统通知设置" else "开启通知",
+                    grantedLabel = stringResource(R.string.onboarding_notification_granted_label),
+                    actionLabel = if (notificationNeedsSettings) {
+                        stringResource(R.string.onboarding_action_open_notification_settings)
+                    } else {
+                        stringResource(R.string.onboarding_action_enable_notifications)
+                    },
                     detail = when {
                         notificationGranted ->
-                            "用于显示模型同步进度、推理状态和快捷停止/重连按钮。"
+                            stringResource(R.string.onboarding_notification_granted_detail)
                         notificationNeedsSettings ->
-                            "通知权限已被拒绝，系统不会再弹出授权框；请打开系统通知设置手动允许 Bicycle Worker 的通知，或稍后在「设置 → 保活与权限」中开启。"
+                            stringResource(R.string.onboarding_notification_denied_detail)
                         else ->
-                            "Android 13+ 需要通知权限，前台推理服务、模型下载进度与快捷操作才会显示在状态栏。"
+                            stringResource(R.string.onboarding_notification_required_detail)
                     },
                     onAction = {
                         if (notificationNeedsSettings) {
@@ -278,22 +288,22 @@ fun OnboardingScreen(
                 )
                 PermissionGuideCard(
                     icon = Icons.Filled.BatteryFull,
-                    title = "电池优化白名单",
+                    title = stringResource(R.string.onboarding_battery_title),
                     granted = batteryUnrestricted,
-                    grantedLabel = "已解除限制",
-                    actionLabel = "去设置",
+                    grantedLabel = stringResource(R.string.onboarding_battery_granted_label),
+                    actionLabel = stringResource(R.string.onboarding_action_open_settings),
                     detail = if (batteryUnrestricted) {
-                        "锁屏后 CPU / Wi-Fi 不会被系统休眠，可稳定维持推理与同步。"
+                        stringResource(R.string.onboarding_battery_granted_detail)
                     } else {
-                        "建议设为「不限制」，防止锁屏或高负载推理时被系统省电策略中断。"
+                        stringResource(R.string.onboarding_battery_required_detail)
                     },
                     onAction = { requestBatteryUnrestricted(context) },
                 )
             }
 
-            SectionCard(title = "接下来", icon = Icons.Filled.PlayArrow) {
+            SectionCard(title = stringResource(R.string.onboarding_next_title), icon = Icons.Filled.PlayArrow) {
                 Text(
-                    "完成存储授权后，可以直接扫码配对 PC 路由器，或先进入首页再通过扫码 / 局域网发现完成配对；已下载到旧私有目录的模型会自动迁移到公共目录，无需重新下载。",
+                    stringResource(R.string.onboarding_next_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -313,11 +323,14 @@ fun OnboardingScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("立即扫码配对 PC 路由器", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            stringResource(R.string.onboarding_scan_now_button),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                     scanError?.let { message ->
                         Text(
-                            "配对失败：$message",
+                            stringResource(R.string.onboarding_pair_failed, message),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -342,16 +355,16 @@ fun OnboardingScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
-                        !storageGranted -> "请先完成共享存储授权"
-                        alreadyCompleted -> "已恢复授权，正在进入应用"
-                        else -> "完成设置，进入应用"
+                        !storageGranted -> stringResource(R.string.onboarding_complete_button_need_storage)
+                        alreadyCompleted -> stringResource(R.string.onboarding_complete_button_restored)
+                        else -> stringResource(R.string.onboarding_complete_button_finish)
                     },
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
             if (!storageGranted) {
                 Text(
-                    "授权完成后回到本页，按钮会自动变为可点击。",
+                    stringResource(R.string.onboarding_authorize_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -377,11 +390,15 @@ private fun BrandHeader(alreadyCompleted: Boolean) {
             BicycleAppBadge(boxSize = 48.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    if (alreadyCompleted) "Bicycle Worker" else "欢迎使用 Bicycle Worker",
+                    if (alreadyCompleted) {
+                        "Bicycle Worker"
+                    } else {
+                        stringResource(R.string.onboarding_welcome_title)
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    "让手机成为本地推理节点",
+                    stringResource(R.string.onboarding_tagline),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -396,9 +413,9 @@ private fun BrandHeader(alreadyCompleted: Boolean) {
         ) {
             Text(
                 if (alreadyCompleted) {
-                    "重新开启共享存储权限后立即恢复使用，已有模型不会丢失或重新下载。"
+                    stringResource(R.string.onboarding_banner_restored)
                 } else {
-                    "首次使用前请完成下面两步引导：先把模型保存位置授权到公共存储，再按需开启后台保活权限。"
+                    stringResource(R.string.onboarding_banner_first_launch)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.onBrandContainer,
@@ -416,12 +433,16 @@ private fun ProgressCard(
     val tokens = BicycleThemeTokens.colors
     val readyCount = listOf(storageGranted, notificationGranted, batteryUnrestricted).count { it }
     SectionCard(
-        title = if (storageGranted) "基础权限已就绪" else "完成初始化设置",
+        title = if (storageGranted) {
+            stringResource(R.string.onboarding_progress_title_ready)
+        } else {
+            stringResource(R.string.onboarding_progress_title_todo)
+        },
         icon = if (storageGranted) Icons.Filled.CheckCircle else Icons.Filled.Security,
         iconTone = if (storageGranted) Tone.Ok else Tone.Warn,
         trailing = {
             StatusChip(
-                "$readyCount / 3 已开启",
+                stringResource(R.string.onboarding_progress_count, readyCount),
                 if (readyCount == 3) Tone.Ok else Tone.Warn,
             )
         },
@@ -429,26 +450,34 @@ private fun ProgressCard(
         HorizontalDivider(color = tokens.cardBorder)
         GuideStep(
             number = "1",
-            title = "共享存储授权",
-            detail = if (storageGranted) "已就绪 · 模型保存到公共目录" else "必需 · 未授权无法进入应用",
+            title = stringResource(R.string.onboarding_step1_title),
+            detail = if (storageGranted) {
+                stringResource(R.string.onboarding_step1_detail_ready)
+            } else {
+                stringResource(R.string.onboarding_step1_detail_required)
+            },
             done = storageGranted,
             required = true,
         )
         GuideStep(
             number = "2",
-            title = "通知与后台保活",
+            title = stringResource(R.string.onboarding_step2_title),
             detail = if (notificationGranted && batteryUnrestricted) {
-                "已就绪 · 适合长时间后台推理"
+                stringResource(R.string.onboarding_step2_detail_ready)
             } else {
-                "推荐 · 可稍后在设置中开启"
+                stringResource(R.string.onboarding_step2_detail_recommended)
             },
             done = notificationGranted && batteryUnrestricted,
             required = false,
         )
         GuideStep(
             number = "3",
-            title = "配对 PC 路由器",
-            detail = if (storageGranted) "可在本页直接扫码或进入首页配对" else "完成存储授权后扫码配对",
+            title = stringResource(R.string.onboarding_step3_title),
+            detail = if (storageGranted) {
+                stringResource(R.string.onboarding_step3_detail_ready)
+            } else {
+                stringResource(R.string.onboarding_step3_detail_wait_storage)
+            },
             done = false,
             required = false,
         )
@@ -493,8 +522,8 @@ private fun GuideStep(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (required && !done) StatusChip("必需", Tone.Warn)
-        else if (done) StatusChip("完成", Tone.Ok)
+        if (required && !done) StatusChip(stringResource(R.string.onboarding_chip_required), Tone.Warn)
+        else if (done) StatusChip(stringResource(R.string.onboarding_chip_done), Tone.Ok)
     }
 }
 
@@ -518,7 +547,7 @@ private fun PermissionGuideCard(
         highlighted = highlighted,
         trailing = {
             if (granted) StatusChip(grantedLabel, Tone.Ok, withDot = true)
-            else StatusChip("待开启", Tone.Warn)
+            else StatusChip(stringResource(R.string.onboarding_chip_pending), Tone.Warn)
         },
     ) {
         Text(
@@ -551,7 +580,7 @@ private fun PermissionGuideCard(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    "共享存储已就绪，可以继续",
+                    stringResource(R.string.onboarding_storage_ready_message),
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.onOkContainer,
                 )

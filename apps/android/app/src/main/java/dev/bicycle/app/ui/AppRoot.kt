@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -44,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bicycle.app.MigrationProgress
 import dev.bicycle.app.ModelStorage
+import dev.bicycle.app.R
 import dev.bicycle.app.core.OnboardingPrefs
 import dev.bicycle.app.core.ThemeMode
 import dev.bicycle.app.permissions.PermissionActions
@@ -114,7 +116,10 @@ fun BicycleRoot(
     LaunchedEffect(storageGranted) {
         if (!storageGranted && WorkerService.running) {
             WorkerService.stop(context)
-            AppLog.warn("存储", "共享存储访问权限已失效，推理服务已停止")
+            AppLog.warn(
+                context.getString(R.string.root_log_category_storage),
+                context.getString(R.string.root_log_storage_revoked),
+            )
         }
     }
 
@@ -159,12 +164,22 @@ fun BicycleRoot(
         storageState = if (prepared.ready) {
             rootViewModel.preparedPath = prepared.dir.absolutePath
             if (prepared.migratedEntries > 0) {
-                AppLog.info("存储", "已迁移 ${prepared.migratedEntries} 个旧模型条目到 ${prepared.dir.absolutePath}")
+                AppLog.info(
+                    context.getString(R.string.root_log_category_storage),
+                    context.getString(
+                        R.string.root_log_migrated,
+                        prepared.migratedEntries,
+                        prepared.dir.absolutePath,
+                    ),
+                )
             }
             StorageState.Ready(prepared.dir.absolutePath)
         } else {
             rootViewModel.preparedPath = null
-            AppLog.warn("存储", "模型存储未就绪：${prepared.error}")
+            AppLog.warn(
+                context.getString(R.string.root_log_category_storage),
+                context.getString(R.string.root_log_storage_not_ready, prepared.error),
+            )
             StorageState.Failed(prepared.error, prepared.dir.absolutePath)
         }
     }
@@ -221,10 +236,14 @@ private fun StoragePreparingScreen(progress: MigrationProgress? = null) {
     }
     val detail = when {
         totalCopyBytes > 0L && copiedBytes > 0L ->
-            "正在复制旧模型数据：${formatBytes(copiedBytes)} / ${formatBytes(totalCopyBytes)}"
+            stringResource(
+                R.string.root_copying_old_models,
+                formatBytes(copiedBytes),
+                formatBytes(totalCopyBytes),
+            )
         totalEntries > 0 ->
-            "正在迁移旧模型：已处理 $processedEntries / $totalEntries 项"
-        else -> "正在检查公共存储目录并迁移旧模型记录，模型较大时可能需要一点时间，请勿关闭应用。"
+            stringResource(R.string.root_migrating_old_models, processedEntries, totalEntries)
+        else -> stringResource(R.string.root_checking_storage_detail)
     }
     Box(
         modifier = Modifier
@@ -244,7 +263,7 @@ private fun StoragePreparingScreen(progress: MigrationProgress? = null) {
         ) {
             BicycleAppBadge(boxSize = 56.dp)
             CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
-            Text("正在准备模型存储…", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.root_preparing_storage), style = MaterialTheme.typography.titleMedium)
             if (ratio != null) {
                 LinearProgressIndicator(
                     progress = { ratio },
@@ -294,14 +313,15 @@ private fun StorageErrorScreen(
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(32.dp),
                 )
-                Text("无法准备模型存储", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.root_storage_error_title), style = MaterialTheme.typography.titleLarge)
+                val fallbackMessage = stringResource(R.string.root_storage_error_default_message)
                 Text(
-                    message.ifEmpty { "共享存储目录暂时不可用，请检查权限与剩余空间后重试。" },
+                    message.ifEmpty { fallbackMessage },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-                SectionCard(title = "目标目录", icon = Icons.Filled.Folder, iconTone = Tone.Warn) {
+                SectionCard(title = stringResource(R.string.root_target_directory), icon = Icons.Filled.Folder, iconTone = Tone.Warn) {
                     Text(
                         dir,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -315,11 +335,11 @@ private fun StorageErrorScreen(
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("重试", modifier = Modifier.padding(start = 8.dp))
+                    Text(stringResource(R.string.common_retry), modifier = Modifier.padding(start = 8.dp))
                 }
                 if (onUsePrimary != null) {
                     TextButton(onClick = onUsePrimary) {
-                        Text("改用手机内置存储（原存储卡中的模型不自动迁移）")
+                        Text(stringResource(R.string.root_use_primary_storage))
                     }
                 }
             }
