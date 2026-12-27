@@ -765,6 +765,7 @@ impl Session {
                 },
             };
             let request_id = message.request_id;
+            let trace_id = message.trace_id;
             // A retried request must not run twice (sync/load/switch are not
             // idempotent on the worker). Stop frames reuse the target's id,
             // so they are exempt; the retry is answered and dropped.
@@ -783,6 +784,9 @@ impl Session {
                 .await;
                 continue;
             }
+            if !is_stop && !request_id.is_empty() && !trace_id.is_empty() {
+                tracing::info!(%request_id, %trace_id, "worker request received");
+            }
             match message.body {
                 Some(router_message::Body::Generate(request)) => {
                     if self.runner.is_switching() {
@@ -796,7 +800,12 @@ impl Session {
                         .await;
                     } else if let Err(err) = self
                         .runner
-                        .generate(request_id.clone(), request, out_tx.clone())
+                        .generate_with_trace(
+                            request_id.clone(),
+                            trace_id.clone(),
+                            request,
+                            out_tx.clone(),
+                        )
                         .await
                     {
                         send_dispatch_error(out_tx, &request_id, &err).await;

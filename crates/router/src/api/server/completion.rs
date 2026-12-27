@@ -500,7 +500,8 @@ async fn local_native(
 
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(32);
     let state = state.clone();
-    tokio::spawn(async move {
+    let trace_id = crate::trace::current();
+    tokio::spawn(crate::trace::scope(trace_id, async move {
         for (index, prompt) in prompts.iter().enumerate() {
             if let Err(err) = state_stream_one(&state, &params, prompt, index, &tx).await {
                 let (status, kind) = chat_error_status(&err);
@@ -517,7 +518,7 @@ async fn local_native(
                 break;
             }
         }
-    });
+    }));
     Sse::new(ReceiverStream::new(rx))
         .keep_alive(
             KeepAlive::new()

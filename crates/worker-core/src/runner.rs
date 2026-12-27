@@ -88,6 +88,7 @@ enum RunnerCommand {
     },
     Generate {
         request_id: String,
+        trace_id: String,
         request: GenerateRequest,
         events: mpsc::Sender<WorkerMessage>,
         abort: Arc<AtomicBool>,
@@ -471,6 +472,18 @@ impl RunnerHandle {
         request: GenerateRequest,
         events: mpsc::Sender<WorkerMessage>,
     ) -> Result<(), DispatchError> {
+        self.generate_with_trace(request_id, String::new(), request, events)
+            .await
+    }
+
+    /// Queue a generation carrying an end-to-end correlation id.
+    pub async fn generate_with_trace(
+        &self,
+        request_id: String,
+        trace_id: String,
+        request: GenerateRequest,
+        events: mpsc::Sender<WorkerMessage>,
+    ) -> Result<(), DispatchError> {
         // Register the abort flag before the command is queued so `Stop`,
         // `Cancel` switches and the drain watchdog can cancel it even if the
         // runner has not picked it up yet.
@@ -482,6 +495,7 @@ impl RunnerHandle {
             .insert(request_id.clone(), abort.clone());
         match self.shared.tx.try_send(RunnerCommand::Generate {
             request_id: request_id.clone(),
+            trace_id,
             request,
             events,
             abort,
@@ -715,6 +729,7 @@ fn runner_loop(
 
             RunnerCommand::Generate {
                 request_id,
+                trace_id,
                 request,
                 events,
                 abort,
@@ -735,6 +750,7 @@ fn runner_loop(
                 generate(
                     &mut *engine,
                     &request_id,
+                    &trace_id,
                     request,
                     &events,
                     &abort,
@@ -848,9 +864,11 @@ fn embed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generate(
     engine: &mut dyn Engine,
     request_id: &str,
+    trace_id: &str,
     request: GenerateRequest,
     events: &mpsc::Sender<WorkerMessage>,
     abort: &AtomicBool,
@@ -890,6 +908,7 @@ fn generate(
     let input = GenerateInput {
         model_id: &request.model_id,
         session_id: &request.session_id,
+        trace_id,
         messages: &request.messages,
         sampling: &sampling,
         grammar,
@@ -940,6 +959,15 @@ fn generate(
 
     match result {
         Ok(stats) => {
+            tracing::info!(
+                %request_id,
+                %trace_id,
+                model = %request.model_id,
+                prompt_tokens = stats.prompt_tokens,
+                completion_tokens = stats.completion_tokens,
+                ttft_ms = stats.ttft_ms,
+                "generation finished"
+            );
             let tokens_per_sec = if stats.decode_ms > 0.0 {
                 stats.completion_tokens as f32 * 1000.0 / stats.decode_ms as f32
             } else {
@@ -972,6 +1000,13 @@ fn generate(
             } else {
                 err.code()
             };
+            tracing::warn!(
+                %request_id,
+                %trace_id,
+                model = %request.model_id,
+                error = %message,
+                "generation failed"
+            );
             let frame = WorkerMessage::event(
                 request_id,
                 next(),

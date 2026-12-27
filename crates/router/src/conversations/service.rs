@@ -275,6 +275,9 @@ pub async fn send_message_stream(
     if body.content.trim().is_empty() {
         return Err(SendMessageError::EmptyContent);
     }
+    // The agent runs in a spawned task; keep the HTTP correlation id with the
+    // model dispatches it performs.
+    let trace_id = crate::trace::current();
     let session = ctx
         .sessions
         .get(id)
@@ -476,7 +479,7 @@ pub async fn send_message_stream(
     if let Some(force) = bicycle_llm::agent::init::parse_init_command(&body.content) {
         let mut init_fingerprint: Value =
             serde_json::from_str(&fingerprint).unwrap_or_else(|_| serde_json::json!({}));
-        tokio::spawn(async move {
+        tokio::spawn(crate::trace::scope(trace_id, async move {
             let _session_guard = session_guard;
             let _turn_guard = turn_guard;
             let init_result = {
@@ -572,11 +575,11 @@ pub async fn send_message_stream(
                 }
             }
             drop(tx);
-        });
+        }));
         return Ok(rx);
     }
 
-    tokio::spawn(async move {
+    tokio::spawn(crate::trace::scope(trace_id, async move {
         // Keep the session single-flight until the turn finishes.
         let _session_guard = session_guard;
         let _turn_guard = turn_guard;
@@ -771,7 +774,7 @@ pub async fn send_message_stream(
         }
         // Dropping `tx` closes the channel; the HTTP adapter appends `[DONE]`.
         drop(tx);
-    });
+    }));
 
     Ok(rx)
 }

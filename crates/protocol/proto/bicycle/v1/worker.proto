@@ -47,6 +47,10 @@ message WorkerMessage {
 
 message RouterMessage {
   string request_id = 1;
+  // Optional end-to-end correlation id (the HTTP x-request-id) copied from
+  // the request that caused this worker request. Empty for background or
+  // session-level work (pairing, discovery, scheduled sync, ...).
+  string trace_id = 2;
   oneof body {
     HelloAck hello_ack = 10;
     Ping ping = 11;

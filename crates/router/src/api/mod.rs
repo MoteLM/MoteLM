@@ -69,6 +69,9 @@ pub fn build_router(state: AppState) -> Router {
                 )
             }),
         )
+        // Bind the request id into a task-local so worker dispatch can carry
+        // the same correlation id over gRPC to the phone worker.
+        .layer(axum::middleware::from_fn(request_trace_id))
         .layer(cors)
         .layer(DefaultBodyLimit::max(body_limit))
         // Compress JSON responses for clients that accept gzip. Never touch
@@ -92,6 +95,24 @@ pub fn build_router(state: AppState) -> Router {
         .merge(public::routes())
         .layer(middleware)
         .with_state(state)
+}
+
+/// Bind the request's `x-request-id` into [`crate::trace`] for the handler and
+/// every awaited domain call it makes.
+async fn request_trace_id(request: Request<Body>, next: axum::middleware::Next) -> Response {
+    let request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .and_then(|id| id.header_value().to_str().ok())
+        .or_else(|| {
+            request
+                .headers()
+                .get(X_REQUEST_ID)
+                .and_then(|value| value.to_str().ok())
+        })
+        .unwrap_or_default()
+        .to_owned();
+    crate::trace::scope(request_id, next.run(request)).await
 }
 
 /// Map a caught handler panic to a logged JSON 500 response.

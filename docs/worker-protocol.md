@@ -154,6 +154,7 @@ DISCOVERED_UNPAIRED ──扫码──> PAIRED ──连接+Hello──> ONLINE
 | 字段 | 含义 |
 |---|---|
 | `request_id` | 关联一次逻辑请求；会话级帧（Hello/心跳/状态）为空 |
+| `trace_id` | 仅 `RouterMessage`：发起该 worker 请求的 HTTP `x-request-id`，用于串联 Router 日志、gRPC 帧、Android Worker 与 `:llm` 进程日志；后台任务可为空 |
 | `seq` | 同一请求内从 1 递增，用于排序与日志；不用于重传 |
 | `body` | 见附录 A |
 

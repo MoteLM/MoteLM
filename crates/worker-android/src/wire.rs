@@ -31,6 +31,9 @@ pub struct WireGenerate {
     /// Chat session id, used for KV reuse decisions.
     #[serde(default)]
     pub session_id: String,
+    /// End-to-end correlation id carried from the HTTP request (may be empty).
+    #[serde(default)]
+    pub trace_id: String,
     pub messages: Vec<WireMessage>,
     #[serde(default)]
     pub sampling: WireSampling,
@@ -45,6 +48,7 @@ impl WireGenerate {
         Self {
             model_id: input.model_id.to_owned(),
             session_id: input.session_id.to_owned(),
+            trace_id: input.trace_id.to_owned(),
             messages: input
                 .messages
                 .iter()
@@ -93,5 +97,30 @@ impl WireGenerate {
 
     pub fn chat_template(&self) -> Option<&str> {
         (!self.chat_template.is_empty()).then_some(self.chat_template.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_generate_carries_trace_id() {
+        let messages: Vec<ChatMessage> = Vec::new();
+        let sampling = SamplingParams::default();
+        let input = GenerateInput {
+            model_id: "m",
+            session_id: "s",
+            trace_id: "trace-android-1",
+            messages: &messages,
+            sampling: &sampling,
+            grammar: None,
+            chat_template: None,
+        };
+        let wire = WireGenerate::from_input(&input);
+        let json = serde_json::to_value(&wire).unwrap();
+        assert_eq!(json["trace_id"], "trace-android-1");
+        let parsed: WireGenerate = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.trace_id, "trace-android-1");
     }
 }

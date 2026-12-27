@@ -88,6 +88,7 @@ fn loads_and_generates_with_a_real_model() {
     let input = GenerateInput {
         model_id: "test-model",
         session_id: "test-session",
+        trace_id: "test-trace",
         messages: &messages,
         sampling: &sampling,
         grammar: None,
@@ -139,6 +140,7 @@ fn loads_and_generates_with_a_real_model() {
             GenerateInput {
                 model_id: "test-model",
                 session_id: "test-session",
+                trace_id: "test-trace",
                 messages: &follow_up,
                 sampling: &sampling,
                 grammar: None,

@@ -435,6 +435,7 @@ impl ConnectionManager {
         body: router_message::Body,
     ) -> Result<Generation, LinkError> {
         let request_id = new_request_id();
+        let trace_id = crate::trace::current();
         let (tx, rx) = mpsc::channel(FRAME_CAPACITY);
 
         let worker_tx = {
@@ -445,7 +446,7 @@ impl ConnectionManager {
             worker
                 .pending
                 .insert(request_id.clone(), PendingRequest { tx, kind });
-            let frame = RouterMessage::request(request_id.clone(), body);
+            let frame = RouterMessage::request_traced(request_id.clone(), trace_id.clone(), body);
             if worker.tx.try_send(frame).is_err() {
                 worker.pending.remove(&request_id);
                 return Err(LinkError::Busy(device_id.to_owned()));
@@ -453,8 +454,16 @@ impl ConnectionManager {
             worker.tx.clone()
         };
 
+        tracing::info!(
+            %device_id,
+            %request_id,
+            %trace_id,
+            kind = ?kind,
+            "worker request dispatched"
+        );
         Ok(Generation {
             request_id,
+            trace_id,
             rx,
             worker_tx,
             buffered: VecDeque::new(),
@@ -530,6 +539,8 @@ impl ConnectionManager {
 #[derive(Debug)]
 pub struct Generation {
     pub request_id: String,
+    /// Originating HTTP request id (empty for background / non-HTTP work).
+    pub trace_id: String,
     rx: mpsc::Receiver<WorkerMessage>,
     worker_tx: mpsc::Sender<RouterMessage>,
     /// Frames read while inspecting the stream, returned to the caller.
@@ -574,6 +585,7 @@ impl Generation {
         let (worker_tx, _worker_rx) = mpsc::channel(8);
         Self {
             request_id: "test".into(),
+            trace_id: String::new(),
             rx,
             worker_tx,
             buffered: frames.into(),
@@ -584,8 +596,9 @@ impl Generation {
 
 impl Drop for Generation {
     fn drop(&mut self) {
-        let stop = RouterMessage::request(
+        let stop = RouterMessage::request_traced(
             self.request_id.clone(),
+            self.trace_id.clone(),
             router_message::Body::Stop(StopRequest {
                 target_request_id: self.request_id.clone(),
             }),

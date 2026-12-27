@@ -454,6 +454,8 @@ class LlmBridge(context: Context) {
     private fun ensureModelLoaded(svc: ILlmService, request: JSONObject?) {
         val model = request?.optString("model_id").orEmpty()
         if (model.isEmpty()) return
+        val traceId = request?.optString("trace_id").orEmpty()
+        val traceSuffix = if (traceId.isEmpty()) "" else " · trace=$traceId"
         val active = runCatching {
             callWithTimeout(
                 "activeModel",
@@ -474,7 +476,7 @@ class LlmBridge(context: Context) {
         val nCtx = synchronized(this) {
             if (desiredModel == model) desiredNCtx else 0
         }.takeIf { it > 0 } ?: EnginePrefs(app).lastNCtx
-        AppLog.warn(TAG, "模型不在内存，任务到达时自动加载：$model")
+        AppLog.warn(TAG, "模型不在内存，任务到达时自动加载：$model$traceSuffix")
         callWithTimeout("load", LlmBridgeTimeouts.LOAD_MS, svc) {
             it.load(model, nCtx, EnginePrefs(app).optionsJson(model))
         }
@@ -491,7 +493,9 @@ class LlmBridge(context: Context) {
         val model = request?.optString("model_id").orEmpty().ifEmpty { "未知模型" }
         val messages = request?.optJSONArray("messages")?.length() ?: 0
         val maxTokens = request?.optJSONObject("sampling")?.optInt("max_tokens") ?: 0
-        AppLog.info(TAG, "开始生成 · $model · $messages 条消息 · 上限 $maxTokens tokens")
+        val traceId = request?.optString("trace_id").orEmpty()
+        val traceSuffix = if (traceId.isEmpty()) "" else " · trace=$traceId"
+        AppLog.info(TAG, "开始生成 · $model · $messages 条消息 · 上限 $maxTokens tokens$traceSuffix")
         WorkerState.publishGenerationStart()
         val startedAt = SystemClock.elapsedRealtime()
         // Bounded: a slow consumer applies backpressure to the :llm process.
@@ -576,11 +580,14 @@ class LlmBridge(context: Context) {
                     @Suppress("UNREACHABLE_CODE")
                     ""
                 }
-                logFinished(model, result, SystemClock.elapsedRealtime() - startedAt)
+                logFinished(model, result, SystemClock.elapsedRealtime() - startedAt, traceId)
                 emit(result)
             } catch (err: Exception) {
                 WorkerState.publishGenerationEnd()
-                AppLog.error(TAG, "生成失败 · $model：${err.message ?: "llm call failed"}")
+                AppLog.error(
+                    TAG,
+                    "生成失败 · $model：${err.message ?: "llm call failed"}$traceSuffix",
+                )
                 emit(
                     JSONObject()
                         .put("type", "error")
@@ -594,7 +601,13 @@ class LlmBridge(context: Context) {
     }
 
     /** Records the outcome of one generation in the in-app log and UI state. */
-    private fun logFinished(model: String, resultJson: String, elapsedMs: Long) {
+    private fun logFinished(
+        model: String,
+        resultJson: String,
+        elapsedMs: Long,
+        traceId: String,
+    ) {
+        val traceSuffix = if (traceId.isEmpty()) "" else " · trace=$traceId"
         val event = runCatching { JSONObject(resultJson) }.getOrNull()
         if (event == null) {
             WorkerState.publishGenerationEnd()
@@ -623,7 +636,7 @@ class LlmBridge(context: Context) {
                     TAG,
                     String.format(
                         Locale.US,
-                        "生成完成 · %s · 提示 %d tok + 回复 %d tok · 首字 %d ms · %.1f tok/s · 用时 %.1f s · %s",
+                        "生成完成 · %s · 提示 %d tok + 回复 %d tok · 首字 %d ms · %.1f tok/s · 用时 %.1f s · %s%s",
                         model,
                         prompt,
                         completion,
@@ -631,6 +644,7 @@ class LlmBridge(context: Context) {
                         tps,
                         elapsedMs / 1000.0,
                         reason,
+                        traceSuffix,
                     ),
                 )
             }
@@ -641,7 +655,7 @@ class LlmBridge(context: Context) {
                 val code = event.optString("code")
                 AppLog.error(
                     TAG,
-                    "生成失败 · $model · ${if (code.isEmpty()) message else "$code: $message"}",
+                    "生成失败 · $model · ${if (code.isEmpty()) message else "$code: $message"}$traceSuffix",
                 )
             }
 
