@@ -58,7 +58,7 @@
 - Chat：`session_id`、`conversation_id`（不再做 404 会话校验）、`top_k`、`repeat_penalty`、`auto_execute_tools` 不再是请求字段；按未知 JSON 键忽略（不报错、不转发上游）。KV/会话亲和键改用 SDK 自带的 `prompt_cache_key`（优先）或 `user`：提供非空亲和键时请求绑定到持久会话（只带一条新消息会自动回放数据库历史），并在会话锁上排队等待（最长 `ttft_timeout_secs + token_timeout_secs` 秒，超时才返回 `409 session_busy`）；不带亲和键的请求是**无状态**的——使用每次请求独立的 worker `session_id`、不持有会话锁、不写入 SQLite 会话库，也不会污染 `/v1/conversations` 或调度器的亲和映射，因此任意数量的无状态请求可并发执行。`top_k` / `repeat_penalty` 本地采样取 `[api.sampling]` 配置默认值。
 - Conversations：`POST /v1/conversations` 不再接受 `model` 扩展字段；`PATCH /v1/conversations/{id}` 使用 SDK `UpdateConversationRequest`（`metadata` 为必填字段，符合 OpenAI 定义）。
 
-`/v1/completions` 同理以 `user` 作为可选会话亲和键（缺省无状态）。模型冷启动加载期间并发到达的同模型请求会等待在途模型切换完成（预算 `min(ttft_timeout_secs, 120)` 秒），不再直接报 503 `worker_busy`。
+`/v1/completions` 同理以 `user` 作为可选会话亲和键（缺省无状态）。模型冷启动加载期间并发到达的同模型请求会等待在途模型切换完成（预算 `min(ttft_timeout_secs, MODEL_SWITCH_TIMEOUT)`，后者默认 1800 秒），不再直接报 503 `worker_busy`。
 
 `/v1/chat/completions` 与 [OpenAI OpenAPI 规范](https://github.com/openai/openai-openapi) 对齐的细节：
 
@@ -386,8 +386,8 @@ port = 8443
 key = "sk-..."
 max_body_mb = 16
 default_max_tokens = 4096
-ttft_timeout_secs = 60
-token_timeout_secs = 30
+ttft_timeout_secs = 1800
+token_timeout_secs = 300
 
 [api.sampling]
 temperature = 0.8

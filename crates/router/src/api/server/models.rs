@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// Load/unload timeout shared with `/control/workers/{device_id}/load|unload`.
-const MODEL_CONTROL_TIMEOUT: Duration = Duration::from_secs(120);
+const MODEL_CONTROL_TIMEOUT: Duration = Duration::from_secs(1800);
 
 async fn load_on_device(state: &AppState, device_id: &str, model_id: &str) -> Result<(), String> {
     let n_ctx = state

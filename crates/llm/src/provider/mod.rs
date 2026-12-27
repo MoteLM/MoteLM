@@ -17,8 +17,9 @@ use tokio::sync::mpsc;
 
 /// Default Anthropic API version header.
 pub const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
-/// Default request timeout, matching the router's generation budget.
-pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
+/// Default request timeout for provider HTTP calls. Generous enough for a
+/// long streamed answer from a slow phone-hosted small model (1 hour).
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// Role of one provider message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

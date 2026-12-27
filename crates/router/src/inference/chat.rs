@@ -25,8 +25,10 @@ use bicycle_protocol::{
 
 /// How many stored messages are replayed as context per request.
 pub const MAX_HISTORY_MESSAGES: usize = 20;
-/// How long a model switch may take before the request gives up.
-pub const MODEL_SWITCH_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a model switch (load + warmup) may take before the request gives
+/// up. Phone workers can need minutes to load a multi-GB GGUF, so this matches
+/// the generation TTFT budget (30 min).
+pub const MODEL_SWITCH_TIMEOUT: Duration = Duration::from_secs(1800);
 /// Extra placements after the first one fails before the first token.
 pub const MAX_PLACEMENT_RETRIES: usize = 1;
 /// How many times a prompt may be trimmed when it overflows the context.

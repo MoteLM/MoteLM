@@ -32,6 +32,49 @@ static NEXT_ENGINE: AtomicI64 = AtomicI64::new(1);
 static ACTIVE_ABORTS: LazyLock<Mutex<HashMap<i64, std::sync::Arc<AtomicBool>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+// Mirrors of the engine's active model and resolved tuning, maintained outside
+// the engine mutex. Generation holds that mutex for its whole run, so the
+// status queries below (`activeModel` / `resolvedConfig`) must not block on it:
+// they report the cached value instead (the app polls them every second and a
+// stalled query used to time out and kill a slow phone generation).
+static ACTIVE_MODELS: LazyLock<Mutex<HashMap<i64, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static RESOLVED_CONFIGS: LazyLock<Mutex<HashMap<i64, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn set_cached(handle: i64, model: Option<&str>, resolved: Option<&str>) {
+    if let Some(model) = model {
+        ACTIVE_MODELS
+            .lock()
+            .expect("active models poisoned")
+            .insert(handle, model.to_owned());
+    }
+    if let Some(resolved) = resolved {
+        RESOLVED_CONFIGS
+            .lock()
+            .expect("resolved configs poisoned")
+            .insert(handle, resolved.to_owned());
+    }
+}
+
+fn cached_active_model(handle: i64) -> String {
+    ACTIVE_MODELS
+        .lock()
+        .expect("active models poisoned")
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn cached_resolved_config(handle: i64) -> String {
+    RESOLVED_CONFIGS
+        .lock()
+        .expect("resolved configs poisoned")
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default()
+}
+
 fn engine(handle: i64) -> Option<SharedEngine> {
     ENGINES
         .lock()
@@ -80,6 +123,14 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_destroy(
     handle: jlong,
 ) {
     ENGINES.lock().expect("engines poisoned").remove(&handle);
+    ACTIVE_MODELS
+        .lock()
+        .expect("active models poisoned")
+        .remove(&handle);
+    RESOLVED_CONFIGS
+        .lock()
+        .expect("resolved configs poisoned")
+        .remove(&handle);
 }
 
 /// `load(handle: Long, modelId: String, nCtx: Int, optionsJson: String)`
@@ -137,8 +188,18 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_load(
         n_ctx: n_ctx.max(0) as u32,
         ..bicycle_protocol::config::LoadConfig::no_overrides()
     };
-    if let Err(err) = engine.load(&model_id, &load) {
-        throw(&mut env, &err.to_string());
+    // `LlamaEngine::load` unloads the previous model first, so clear the
+    // mirrors before attempting the load.
+    set_cached(handle, Some(""), Some(""));
+    match engine.load(&model_id, &load) {
+        Ok(()) => {
+            set_cached(
+                handle,
+                Some(&model_id),
+                Some(&engine.resolved_tuning_json()),
+            );
+        }
+        Err(err) => throw(&mut env, &err.to_string()),
     }
 }
 
@@ -153,7 +214,10 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_unload(
         return;
     };
     match engine.try_lock() {
-        Ok(mut engine) => engine.unload(),
+        Ok(mut engine) => {
+            engine.unload();
+            set_cached(handle, Some(""), Some(""));
+        }
         // Busy: cancel instead of waiting. The caller is tearing down.
         Err(_) => {
             if let Some(abort) = ACTIVE_ABORTS
@@ -175,15 +239,18 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_activeModel(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let active = engine(handle)
-        .and_then(|engine| {
-            engine
-                .lock()
-                .expect("engine poisoned")
-                .active_model()
-                .map(str::to_owned)
-        })
-        .unwrap_or_default();
+    let active = match engine(handle) {
+        Some(engine) => match engine.try_lock() {
+            Ok(engine) => {
+                let active = engine.active_model().unwrap_or_default().to_owned();
+                set_cached(handle, Some(&active), None);
+                active
+            }
+            // Generation holds the engine lock; answer from the mirror.
+            Err(_) => cached_active_model(handle),
+        },
+        None => String::new(),
+    };
     match env.new_string(active) {
         Ok(value) => value.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -197,14 +264,17 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_resolvedConfig(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let json = engine(handle)
-        .map(|engine| {
-            engine
-                .lock()
-                .expect("engine poisoned")
-                .resolved_tuning_json()
-        })
-        .unwrap_or_default();
+    let json = match engine(handle) {
+        Some(engine) => match engine.try_lock() {
+            Ok(engine) => {
+                let json = engine.resolved_tuning_json();
+                set_cached(handle, None, Some(&json));
+                json
+            }
+            Err(_) => cached_resolved_config(handle),
+        },
+        None => String::new(),
+    };
     match env.new_string(json) {
         Ok(value) => value.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -222,7 +292,15 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_calibrate(
         throw(&mut env, "unknown engine handle");
         return std::ptr::null_mut();
     };
-    let result = engine.lock().expect("engine poisoned").calibrate_threads();
+    let (result, resolved) = {
+        let mut engine = engine.lock().expect("engine poisoned");
+        let result = engine.calibrate_threads();
+        let resolved = engine.resolved_tuning_json();
+        (result, resolved)
+    };
+    if result.is_ok() {
+        set_cached(handle, None, Some(&resolved));
+    }
     let json = match result {
         Ok(calibration) => json!({
             "n_threads": calibration.n_threads,
@@ -252,7 +330,15 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_warmup(
     let Some(engine) = engine(handle) else {
         return throw(&mut env, "unknown engine handle");
     };
-    if let Err(err) = engine.lock().expect("engine poisoned").warmup() {
+    let result = {
+        let mut engine = engine.lock().expect("engine poisoned");
+        let result = engine.warmup();
+        if result.is_ok() {
+            set_cached(handle, None, Some(&engine.resolved_tuning_json()));
+        }
+        result
+    };
+    if let Err(err) = result {
         throw(&mut env, &err.to_string());
     }
 }

@@ -30,7 +30,7 @@ use crate::{
 /// How long a load/unload may take before the UI gives up (worker-protocol §7.2).
 use tokio::sync::mpsc;
 
-const MODEL_CONTROL_TIMEOUT: Duration = Duration::from_secs(120);
+const MODEL_CONTROL_TIMEOUT: Duration = Duration::from_secs(1800);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RenameDeviceBody {
@@ -285,8 +285,8 @@ pub async fn unload_worker(
 // Switch / sync / delete commands
 // ============================================================================
 
-/// How long a switch may take: drain (300 s) plus load and warmup (120 s).
-const SWITCH_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long a switch may take: drain (1800 s) plus load and warmup (1800 s).
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// How long a worker has to drop a model from disk.
 const DELETE_TIMEOUT: Duration = Duration::from_secs(15);

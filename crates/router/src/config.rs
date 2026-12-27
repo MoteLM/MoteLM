@@ -215,9 +215,12 @@ pub struct ApiConfig {
     pub max_body_mb: usize,
     /// `max_tokens` used when the request omits it (0 = engine default).
     pub default_max_tokens: u32,
-    /// Max wait for the first worker frame, seconds.
+    /// Max wait for prefill and the first generated token, seconds.
+    ///
+    /// Phone-hosted small models can prefill a full context in several
+    /// minutes, so the default is intentionally generous (30 min).
     pub ttft_timeout_secs: u64,
-    /// Max gap between two worker frames, seconds.
+    /// Max gap between two generated tokens, seconds (5 min by default).
     pub token_timeout_secs: u64,
     /// Sampling defaults for fields the request leaves out.
     pub sampling: SamplingDefaults,
@@ -344,7 +347,7 @@ impl Default for RoutingConfig {
             enabled: false,
             classifier_model: String::new(),
             classifier_max_tokens: 8,
-            classifier_timeout_secs: 5,
+            classifier_timeout_secs: 300,
             default_model: String::new(),
             rules: Vec::new(),
             slm_model: String::new(),
@@ -527,8 +530,8 @@ impl Default for ApiConfig {
             .collect(),
             max_body_mb: 16,
             default_max_tokens: 4096,
-            ttft_timeout_secs: 60,
-            token_timeout_secs: 30,
+            ttft_timeout_secs: 1800,
+            token_timeout_secs: 300,
             sampling: SamplingDefaults::default(),
         }
     }
@@ -639,7 +642,8 @@ mod tests {
             config.api.sampling.top_p, 0.95,
             "unset fields keep their default"
         );
-        assert_eq!(config.api.ttft_timeout_secs, 60);
+        assert_eq!(config.api.ttft_timeout_secs, 1800);
+        assert_eq!(config.api.token_timeout_secs, 300);
     }
 
     #[test]
