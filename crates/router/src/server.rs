@@ -11,14 +11,16 @@ use std::{
 };
 
 use anyhow::Context;
-use bicycle_protocol::tls::{TlsIdentity, install_crypto_provider};
+use bicycle_protocol::{tls::{TlsIdentity, install_crypto_provider}, version::PROTOCOL_VERSION};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
     server::conn::auto::Builder as HttpBuilder,
     service::TowerToHyperService,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_rustls::TlsAcceptor;
+use tokio_stream::wrappers::TcpListenerStream;
 
 use crate::{
     api::build_router,
@@ -38,8 +40,66 @@ use crate::{
     state::AppState,
 };
 
+/// Runtime addresses resolved after binding the router's listeners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundAddrs {
+    /// Actual HTTP API socket address (OS-assigned port when configured as `0`).
+    pub http: SocketAddr,
+    /// Actual worker gRPC socket address, when the worker listener bound.
+    pub worker: Option<SocketAddr>,
+}
+
+/// Single-line machine-readable readiness payload emitted on `stdout` by
+/// the standalone `bicycle-router` binary for headless / desktop Sidecar
+/// integration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadyEvent {
+    pub event: String,
+    pub host: String,
+    pub port: u16,
+    pub version: String,
+    pub protocol_version: u32,
+}
+
+impl ReadyEvent {
+    pub const EVENT_READY: &'static str = "ready";
+
+    /// Build a readiness payload from the bound HTTP listener address.
+    pub fn from_addr(addr: SocketAddr) -> Self {
+        Self {
+            event: Self::EVENT_READY.to_owned(),
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+
+    /// Serialize as a single compact JSON line (no trailing newline).
+    pub fn to_json_line(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+
+    /// Write a single JSON line followed by `\n` and immediately flush.
+    pub fn write_line<W: std::io::Write>(&self, mut writer: W) -> anyhow::Result<()> {
+        let line = self.to_json_line().context("serialize ready event")?;
+        writeln!(writer, "{line}").context("write ready event")?;
+        writer.flush().context("flush ready event")?;
+        Ok(())
+    }
+}
+
 /// Start every router service. Runs until the HTTP listener fails.
 pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
+    run_with_ready(config, |_| Ok(())).await
+}
+
+/// Start every router service, invoking `on_ready` with the actual bound
+/// addresses once the HTTP listener is ready to serve.
+pub async fn run_with_ready<F>(mut config: RouterConfig, on_ready: F) -> anyhow::Result<()>
+where
+    F: FnOnce(BoundAddrs) -> anyhow::Result<()>,
+{
     tokio::fs::create_dir_all(&config.data_dir)
         .await
         .context("create data dir")?;
@@ -89,6 +149,48 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
         .set_cert_fingerprint(tls_fingerprint.clone())
         .context("save certificate fingerprint")?;
     tracing::info!(fingerprint = %tls_identity.fingerprint, tls = config.tls, "TLS identity ready");
+
+    let sessions = Arc::new(
+        SessionStore::open(config.data_dir.join(DB_FILE))
+            .await
+            .context("open session history")?,
+    );
+    let kb = Arc::new(
+        bicycle_kb::KbStore::open(config.data_dir.join(bicycle_kb::DB_FILE))
+            .await
+            .context("open knowledge base")?,
+    );
+
+    // Bind listeners before constructing advertised info, model pull URLs and
+    // AppState so ephemeral port `0` resolves to the OS-assigned port everywhere.
+    let http_bind_addr: SocketAddr = format!("{}:{}", config.bind, config.port)
+        .parse()
+        .context("invalid bind address")?;
+    let http_listener = tokio::net::TcpListener::bind(http_bind_addr)
+        .await
+        .context("bind listener")?;
+    let http_addr = http_listener
+        .local_addr()
+        .context("read listener local address")?;
+    config.port = http_addr.port();
+
+    let worker_bind_addr: SocketAddr = format!("{}:{}", config.bind, config.worker_port)
+        .parse()
+        .context("invalid worker address")?;
+    let worker_listener = match tokio::net::TcpListener::bind(worker_bind_addr).await {
+        Ok(listener) => {
+            let actual = listener
+                .local_addr()
+                .context("read worker listener local address")?;
+            config.worker_port = actual.port();
+            Some((listener, actual))
+        }
+        Err(err) => {
+            tracing::error!(%worker_bind_addr, %err, "worker link failed to bind");
+            None
+        }
+    };
+    let worker_addr = worker_listener.as_ref().map(|(_, addr)| *addr);
 
     // Clone the identity out of the lock: a MutexGuard held across an await
     // makes the whole future non-Send, which breaks the Tauri runtime spawn.
@@ -157,36 +259,39 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
             Duration::from_secs(config.pairing.approval_timeout_secs.max(5)),
         );
     let workers = worker_link.connections.clone();
-    let worker_addr: SocketAddr = format!("{}:{}", config.bind, config.worker_port)
-        .parse()
-        .context("invalid worker address")?;
     let worker_server = worker_link.into_server();
     let tls_identity = config.tls.then_some(tls_identity);
-    tokio::spawn(async move {
-        tracing::info!(%worker_addr, tls = tls_identity.is_some(), "worker link listening (grpc)");
-        let mut builder = tonic::transport::Server::builder();
-        if let Some(identity) = &tls_identity {
-            let tls = tonic::transport::ServerTlsConfig::new().identity(
-                tonic::transport::Identity::from_pem(&identity.cert_pem, &identity.key_pem),
-            );
-            builder = match builder.tls_config(tls) {
-                Ok(builder) => builder,
-                Err(err) => {
-                    tracing::error!(%err, "invalid worker TLS config");
-                    return;
-                }
-            };
-        }
-        if let Err(err) = builder.add_service(worker_server).serve(worker_addr).await {
-            tracing::error!(%err, "worker link stopped");
-        }
-    });
+    if let Some((worker_listener, worker_addr)) = worker_listener {
+        tokio::spawn(async move {
+            tracing::info!(%worker_addr, tls = tls_identity.is_some(), "worker link listening (grpc)");
+            let mut builder = tonic::transport::Server::builder();
+            if let Some(identity) = &tls_identity {
+                let tls = tonic::transport::ServerTlsConfig::new().identity(
+                    tonic::transport::Identity::from_pem(&identity.cert_pem, &identity.key_pem),
+                );
+                builder = match builder.tls_config(tls) {
+                    Ok(builder) => builder,
+                    Err(err) => {
+                        tracing::error!(%err, "invalid worker TLS config");
+                        return;
+                    }
+                };
+            }
+            if let Err(err) = builder
+                .add_service(worker_server)
+                .serve_with_incoming(TcpListenerStream::new(worker_listener))
+                .await
+            {
+                tracing::error!(%err, "worker link stopped");
+            }
+        });
+    }
 
     // Dedicated local embedding worker for the knowledge base. Unlike chat,
     // embeddings run locally by default so building a knowledge base never
     // depends on a phone being online.
     #[cfg(feature = "local-embeddings")]
-    if config.local_worker.enabled && config.kb.local_embedding {
+    if worker_addr.is_some() && config.local_worker.enabled && config.kb.local_embedding {
         crate::control::nodes::local_worker::spawn_embedding_node(
             &config,
             &registry,
@@ -201,19 +306,6 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
         );
     }
 
-    let addr: SocketAddr = format!("{}:{}", config.bind, config.port)
-        .parse()
-        .context("invalid bind address")?;
-    let sessions = Arc::new(
-        SessionStore::open(config.data_dir.join(DB_FILE))
-            .await
-            .context("open session history")?,
-    );
-    let kb = Arc::new(
-        bicycle_kb::KbStore::open(config.data_dir.join(bicycle_kb::DB_FILE))
-            .await
-            .context("open knowledge base")?,
-    );
     workers.load_sampling_patches(config.data_dir.join("device-sampling.json"));
     let state = AppState {
         config: Arc::new(config),
@@ -232,7 +324,8 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
     // once it is online and the GGUF is present, so the first document upload
     // does not pay cold model-load latency. Best-effort: never blocks startup.
     #[cfg(feature = "local-embeddings")]
-    if state.config.local_worker.enabled && state.config.kb.local_embedding {
+    if worker_addr.is_some() && state.config.local_worker.enabled && state.config.kb.local_embedding
+    {
         let warm_state = state.clone();
         tokio::spawn(async move {
             let model_id = warm_state
@@ -303,15 +396,16 @@ pub async fn run(config: RouterConfig) -> anyhow::Result<()> {
 
     let app = build_router(state);
 
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .context("bind listener")?;
     tracing::info!(
-        %addr,
+        addr = %http_addr,
         tls = http_tls_identity.is_some(),
         "router listening (http)"
     );
-    serve_http(app, listener, http_tls_identity).await
+    on_ready(BoundAddrs {
+        http: http_addr,
+        worker: worker_addr,
+    })?;
+    serve_http(app, http_listener, http_tls_identity).await
 }
 
 /// Serve the HTTP API on `listener`, over TLS when an identity is given.
@@ -346,5 +440,42 @@ pub async fn serve_http(
                 tracing::debug!(%peer, %err, "HTTP TLS connection ended");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_event_serializes_single_line_json_for_ipv4() {
+        let addr: SocketAddr = "127.0.0.1:43210".parse().unwrap();
+        let event = ReadyEvent::from_addr(addr);
+        let line = event.to_json_line().unwrap();
+        assert!(!line.contains('\n'), "ready JSON must be a single line");
+
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let obj = value.as_object().unwrap();
+        assert_eq!(obj.len(), 5);
+        assert_eq!(obj["event"], "ready");
+        assert_eq!(obj["host"], "127.0.0.1");
+        assert_eq!(obj["port"], 43210);
+        assert_eq!(obj["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(obj["protocol_version"], PROTOCOL_VERSION);
+
+        let mut buf = Vec::new();
+        event.write_line(&mut buf).unwrap();
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(output, format!("{line}\n"));
+    }
+
+    #[test]
+    fn ready_event_uses_bare_ipv6_host() {
+        let addr: SocketAddr = "[::1]:45678".parse().unwrap();
+        let event = ReadyEvent::from_addr(addr);
+        assert_eq!(event.event, "ready");
+        assert_eq!(event.host, "::1");
+        assert_eq!(event.port, 45678);
+        assert_eq!(event.protocol_version, PROTOCOL_VERSION);
     }
 }

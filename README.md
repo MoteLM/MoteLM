@@ -132,9 +132,14 @@ cargo run -p bicycle-router
 ```powershell
 bicycle-router.exe                          # 读取默认配置 ~/.bicycle/config.toml
 bicycle-router.exe D:\bicycle\config.toml    # 或指定配置文件
+bicycle-router --bind 127.0.0.1:0 --data-dir /path/to/data   # headless / 桌面 Sidecar 随机端口与隔离数据目录
 bicycle-router --version                    # 查看版本与 Git 提交
 bicycle-router --help
 ```
+
+- 独立启动的 `bicycle-router` 在 HTTP 监听器绑定完成后，会向 `stdout` 输出**单行**就绪 JSON 并立即 flush，例如：
+  `{"event":"ready","host":"127.0.0.1","port":54321,"version":"0.1.0","protocol_version":2}`（使用 `--bind 127.0.0.1:0` 时返回操作系统分配的实际端口，并同步用于配对二维码、mDNS 与模型拉取 URL）
+- 控制台日志统一输出到 `stderr`（`[log].file` 滚动文件日志行为保持不变），避免日志污染 `stdout`
 
 - 数据目录 `~/.bicycle`（可用 `BICYCLE_HOME` 覆盖）：配置、配对身份、模型仓库、日志与会话数据库都在这里
 - `bind = "0.0.0.0"` 时手机才能从局域网连入；端口 `8443`（HTTP API）、`8444`（worker gRPC）

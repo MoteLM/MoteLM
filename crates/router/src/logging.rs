@@ -1,6 +1,6 @@
 //! `tracing` setup shared by the CLI binary and the Tauri desktop app.
 //!
-//! Logs go to the console and, when `[log].file` is enabled, to daily-rolling
+//! Logs go to `stderr` and, when `[log].file` is enabled, to daily-rolling
 //! files under `[log].dir`. Old files are pruned at startup so the directory
 //! does not grow without bound.
 
@@ -25,7 +25,9 @@ pub fn init(log: &LogConfig) -> anyhow::Result<LogGuard> {
             .with_context(|| format!("invalid log filter `{}`", log.level))?,
     };
 
-    let console = fmt::layer().with_target(false);
+    let console = fmt::layer()
+        .with_target(false)
+        .with_writer(std::io::stderr);
 
     let guard = if log.file {
         std::fs::create_dir_all(&log.dir)
