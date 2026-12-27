@@ -23,6 +23,7 @@ store = ["dep:sqlx"]
 anthropic = { workspace = true }
 anyhow = { workspace = true }
 async-openai = { workspace = true, features = ["chat-completion", "rustls-no-provider"] }
+bicycle-protocol = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }
 ratatui = { workspace = true }

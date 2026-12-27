@@ -17,7 +17,7 @@ pub mod context;
 pub mod mcp;
 pub mod provider;
 pub mod runtime;
-pub mod workspace;
+pub use bicycle_protocol::workspace;
 
 pub use agent::{
     Agent, AgentError, AgentEvent, AgentOptions, AgentOutcome, DeepReadOutcome, EscalationPolicy,

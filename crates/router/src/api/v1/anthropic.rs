@@ -1475,14 +1475,14 @@ fn estimate_count_tokens(req: &MessageCountTokensParams) -> i64 {
             .join("\n"),
         _ => String::new(),
     };
-    let mut tokens = bicycle_llm::context::estimate_tokens(&system_text) as i64;
+    let mut tokens = bicycle_protocol::budget::estimate_tokens(&system_text) as i64;
     for message in &req.messages {
-        tokens += bicycle_llm::context::estimate_tokens(&worker_message_text(message)) as i64 + 4;
+        tokens += bicycle_protocol::budget::estimate_tokens(&worker_message_text(message)) as i64 + 4;
     }
     if let Ok(value) = serde_json::to_value(&req.tools)
         && !value.is_null()
     {
-        tokens += bicycle_llm::context::estimate_tokens(&value.to_string()) as i64;
+        tokens += bicycle_protocol::budget::estimate_tokens(&value.to_string()) as i64;
     }
     tokens.max(1)
 }

@@ -31,7 +31,7 @@
 改动代码时必须遵守以下约束：
 
 1. **目录分层**：`crates/` 保持纯 Rust 无 GUI（`crates/llm` 可含 CLI/TUI）；平台 GUI 与操作系统集成代码放入 `apps/`。
-2. **依赖底座**：`crates/protocol`、`crates/llama-sys` 与 `crates/llm` 不得依赖任何其他内部 crate；`crates/kb` 仅依赖 `crates/protocol`。
+2. **依赖底座**：`crates/protocol` 与 `crates/llama-sys` 不得依赖任何其他内部 crate；`crates/kb` 与 `crates/llm` 仅依赖 `crates/protocol`。
 3. **极薄桌面壳**：`apps/desktop/src-tauri/src/main.rs` 仅负责加载配置、进程内拉起 `bicycle-router` 以及暴露 `router_access` 与 `pick_directory` IPC。**禁止**将路由端业务逻辑写入 `apps/desktop/src-tauri`。前端 `apps/desktop/src/api.ts` 通过 HTTP 访问 Router，并保留纯浏览器开发时的 `localStorage` 回退。
 4. **单一 Worker 链路**：PC 本机嵌入节点 / 本机 Worker（`crates/router/src/control/nodes/local_worker.rs`，Cargo feature `local-embeddings` 默认开启，`local-worker` 可选）必须复用 `worker-core` + `worker-llama` 并经回环 gRPC 连接自身，不要新增第二套推理路径。
 5. **三层鉴权隔离**：`/v1/*`（API Key）、`/control/*`（配对令牌）与 `/models/*` 及 gRPC（设备 Token）三类凭证严格隔离、互不复用；`api_keys.json` 的 `require_auth` 一旦置位，不得回退到开放模式。

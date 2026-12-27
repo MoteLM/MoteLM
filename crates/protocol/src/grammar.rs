@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use super::tools::{ToolChoice, ToolSpec};
+use crate::tools::{ToolChoice, ToolSpec};
 
 /// Why a JSON Schema could not be compiled into a GBNF grammar.
 #[derive(Debug, thiserror::Error)]
@@ -258,7 +258,7 @@ impl SchemaBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::tools::{ToolChoice, ToolSpec};
+    use crate::tools::{ToolChoice, ToolSpec};
     use serde_json::json;
 
     fn tool(name: &str) -> ToolSpec {
