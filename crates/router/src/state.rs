@@ -7,6 +7,8 @@ use std::{
 
 use tokio::sync::Mutex as AsyncMutex;
 
+#[cfg(feature = "builtin-agent")]
+use crate::conversations::service::ConversationContext;
 use crate::{
     config::RouterConfig,
     control::access::api_keys::ApiKeyStore,
@@ -16,7 +18,7 @@ use crate::{
     control::nodes::registry::DeviceRegistry,
     control::nodes::scheduler::Scheduler,
     control::nodes::worker_link::ConnectionManager,
-    conversations::{service::ConversationContext, service::SessionRuntimes, store::SessionStore},
+    conversations::{service::SessionRuntimes, store::SessionStore},
     inference::InferenceContext,
 };
 
@@ -56,11 +58,13 @@ impl AppState {
     }
 
     /// Conversation turn dependencies (`conversations::service::*`).
+    #[cfg(feature = "builtin-agent")]
     pub fn conversation_context(&self) -> ConversationContext {
         ConversationContext::from(self)
     }
 
     /// Agent profile store over the shared sessions database.
+    #[cfg(feature = "builtin-agent")]
     pub fn agents(&self) -> bicycle_llm::agent::store::AgentStore {
         bicycle_llm::agent::store::AgentStore::new(self.sessions.pool())
     }
@@ -84,6 +88,7 @@ impl From<&AppState> for InferenceContext {
     }
 }
 
+#[cfg(feature = "builtin-agent")]
 impl From<&AppState> for ConversationContext {
     fn from(state: &AppState) -> Self {
         Self {

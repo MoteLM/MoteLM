@@ -4,26 +4,28 @@
 //! domain turn service in [`crate::conversations::service`] and only encodes
 //! the resulting domain events as SSE frames.
 
+#[cfg(feature = "builtin-agent")]
 use std::convert::Infallible;
 
+#[cfg(feature = "builtin-agent")]
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::sse::{Event, KeepAlive, Sse},
 };
 use axum_extra::extract::Query;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "builtin-agent")]
 use tokio_stream::{StreamExt as _, wrappers::ReceiverStream};
 
 use crate::{
     api::{RouterError, auth::authorize},
-    conversations::{
-        service::{self, SendMessageBody},
-        store::{MessagePage, SessionPage, SessionSummary},
-    },
+    conversations::store::{MessagePage, SessionPage, SessionSummary},
     state::AppState,
 };
+#[cfg(feature = "builtin-agent")]
+use crate::conversations::service::{self, SendMessageBody};
 
 /// Default / maximum page sizes.
 const SESSION_PAGE: usize = 50;
@@ -127,20 +129,30 @@ pub async fn create_session(
     if let Some(agent_id) = body.agent_id.as_deref().map(str::trim)
         && !agent_id.is_empty()
     {
-        if state.agents().get(agent_id).await?.is_none() {
-            return Err(RouterError::bad_request(format!(
-                "agent {agent_id:?} not found"
-            )));
+        #[cfg(not(feature = "builtin-agent"))]
+        {
+            let _ = agent_id;
+            return Err(RouterError::bad_request(
+                "agent profiles require the `builtin-agent` feature",
+            ));
         }
-        state
-            .sessions
-            .set_agent(&session.id, Some(agent_id))
-            .await?;
-        session = state
-            .sessions
-            .get(&session.id)
-            .await?
-            .ok_or_else(|| RouterError::session_not_found(&session.id))?;
+        #[cfg(feature = "builtin-agent")]
+        {
+            if state.agents().get(agent_id).await?.is_none() {
+                return Err(RouterError::bad_request(format!(
+                    "agent {agent_id:?} not found"
+                )));
+            }
+            state
+                .sessions
+                .set_agent(&session.id, Some(agent_id))
+                .await?;
+            session = state
+                .sessions
+                .get(&session.id)
+                .await?
+                .ok_or_else(|| RouterError::session_not_found(&session.id))?;
+        }
     }
     Ok((StatusCode::CREATED, Json(session)))
 }
@@ -204,6 +216,13 @@ pub async fn update_session(
     if let Some(agent_id) = body.agent_id {
         let agent_id = agent_id.trim();
         let agent_id = (!agent_id.is_empty()).then_some(agent_id);
+        #[cfg(not(feature = "builtin-agent"))]
+        if agent_id.is_some() {
+            return Err(RouterError::bad_request(
+                "agent profiles require the `builtin-agent` feature",
+            ));
+        }
+        #[cfg(feature = "builtin-agent")]
         if let Some(agent_id) = agent_id
             && state.agents().get(agent_id).await?.is_none()
         {
@@ -221,6 +240,7 @@ pub async fn update_session(
         .get(&id)
         .await?
         .ok_or_else(|| RouterError::session_not_found(&id))?;
+    #[cfg(feature = "builtin-agent")]
     state.runtimes.forget_agent(&id).await;
     Ok(Json(session))
 }
@@ -236,6 +256,7 @@ pub async fn delete_session(
         return Err(RouterError::session_not_found(&id));
     }
     state.scheduler.lock().await.release_session(&id);
+    #[cfg(feature = "builtin-agent")]
     state.runtimes.forget_agent(&id).await;
     Ok(Json(serde_json::json!({ "deleted": id })))
 }
@@ -243,6 +264,7 @@ pub async fn delete_session(
 /// `POST /control/sessions/{id}/messages` with `{ "content": "..." }`.
 ///
 /// Streams [`SessionEvent`](service::SessionEvent)s as SSE and ends with `data: [DONE]`.
+#[cfg(feature = "builtin-agent")]
 pub async fn send_message(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -264,6 +286,7 @@ pub async fn send_message(
 
 /// `POST /control/sessions/{id}/stop`: explicitly stop the running turn of a
 /// session (unlike closing the SSE stream, which lets the turn finish).
+#[cfg(feature = "builtin-agent")]
 pub async fn stop_message(
     State(state): State<AppState>,
     Path(id): Path<String>,

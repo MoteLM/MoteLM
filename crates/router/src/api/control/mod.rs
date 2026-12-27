@@ -1,5 +1,6 @@
 //! `/control/*` pairing-token-protected console endpoints.
 
+#[cfg(feature = "builtin-agent")]
 pub mod agents;
 pub mod api_keys;
 pub mod downloads;
@@ -19,7 +20,7 @@ use axum::{
 use crate::state::AppState;
 
 pub fn routes(_state: &AppState) -> Router<AppState> {
-    Router::new()
+    let router = Router::new()
         .route("/control/overview", get(overview::overview))
         .route(
             "/control/devices/{device_id}",
@@ -89,21 +90,6 @@ pub fn routes(_state: &AppState) -> Router<AppState> {
                 .delete(sessions::delete_session),
         )
         .route(
-            "/control/sessions/{id}/messages",
-            post(sessions::send_message),
-        )
-        .route("/control/sessions/{id}/stop", post(sessions::stop_message))
-        .route(
-            "/control/agents",
-            get(agents::list_agents).post(agents::create_agent),
-        )
-        .route(
-            "/control/agents/{id}",
-            get(agents::get_agent)
-                .patch(agents::update_agent)
-                .delete(agents::delete_agent),
-        )
-        .route(
             "/control/api-keys",
             get(api_keys::list_keys).post(api_keys::create_key),
         )
@@ -137,5 +123,25 @@ pub fn routes(_state: &AppState) -> Router<AppState> {
             get(workspace::dirs).post(workspace::create_dir),
         )
         .route("/control/workspace/roots", post(workspace::add_root))
-        .route("/control/workspace/browse", get(workspace::browse))
+        .route("/control/workspace/browse", get(workspace::browse));
+
+    #[cfg(feature = "builtin-agent")]
+    let router = router
+        .route(
+            "/control/sessions/{id}/messages",
+            post(sessions::send_message),
+        )
+        .route("/control/sessions/{id}/stop", post(sessions::stop_message))
+        .route(
+            "/control/agents",
+            get(agents::list_agents).post(agents::create_agent),
+        )
+        .route(
+            "/control/agents/{id}",
+            get(agents::get_agent)
+                .patch(agents::update_agent)
+                .delete(agents::delete_agent),
+        );
+
+    router
 }

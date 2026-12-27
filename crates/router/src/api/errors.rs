@@ -16,19 +16,22 @@ use bicycle_kb::{
 use bicycle_protocol::{openai::ErrorResponse, v1::ErrorCode};
 use serde::Serialize;
 
+#[cfg(feature = "builtin-agent")]
+use crate::conversations::service::SendMessageError;
 use crate::{
     control::{
         access::api_keys::ApiKeyError, access::pairing::PairingError,
         models::downloader::DownloadError, nodes::registry::RegistryError,
         nodes::scheduler::RouteError, nodes::worker_link::LinkError,
     },
-    conversations::{service::SendMessageError, store::SessionError},
+    conversations::store::SessionError,
     inference::{
         chat::{AggregateError, ChatError},
         embeddings::EmbedError,
     },
     workspace::WorkspaceError,
 };
+#[cfg(feature = "builtin-agent")]
 use bicycle_llm::agent::store::AgentError;
 
 /// Console wire envelope: `{"error": "..."}`.
@@ -387,6 +390,7 @@ impl IntoResponse for ApiKeyError {
 }
 
 /// Message-turn failure on `POST /control/sessions/{id}/messages`.
+#[cfg(feature = "builtin-agent")]
 impl IntoResponse for SendMessageError {
     fn into_response(self) -> Response {
         let status = match self {
@@ -405,6 +409,7 @@ impl IntoResponse for SendMessageError {
 }
 
 /// Status mapping for `ChatError` on the console session stream (404 offline).
+#[cfg(feature = "builtin-agent")]
 fn control_chat_error(err: ChatError) -> Response {
     let status = match &err {
         ChatError::Worker { code, .. } => match ErrorCode::try_from(*code) {
@@ -572,10 +577,12 @@ pub enum RouterError {
     KbService(#[from] KbServiceError),
     #[error(transparent)]
     ApiKey(#[from] ApiKeyError),
+    #[cfg(feature = "builtin-agent")]
     #[error(transparent)]
     SendMessage(#[from] SendMessageError),
     #[error(transparent)]
     Session(#[from] SessionError),
+    #[cfg(feature = "builtin-agent")]
     #[error(transparent)]
     Agent(#[from] AgentError),
     #[error(transparent)]
@@ -642,8 +649,10 @@ impl IntoResponse for RouterError {
             Self::Kb(err) => kb_error_into_response(err),
             Self::KbService(err) => kb_service_error_into_response(err),
             Self::ApiKey(err) => err.into_response(),
+            #[cfg(feature = "builtin-agent")]
             Self::SendMessage(err) => err.into_response(),
             Self::Session(err) => internal(err),
+            #[cfg(feature = "builtin-agent")]
             Self::Agent(err) => match err {
                 AgentError::Sqlite(err) => internal(err),
                 AgentError::Invalid(message) => bad_request(&message),
