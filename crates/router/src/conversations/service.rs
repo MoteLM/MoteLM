@@ -8,22 +8,29 @@
 //! native streaming, placement reporting, single-flight locking and SQLite
 //! persistence intact.
 
+use std::{collections::HashMap, sync::Arc};
+#[cfg(feature = "builtin-agent")]
 use std::{
-    collections::HashMap,
     hash::{Hash, Hasher},
-    sync::Arc,
     time::Instant,
 };
 
+#[cfg(feature = "builtin-agent")]
 use bicycle_llm::{
     Agent, AgentEvent, AgentOptions, ContextBudget, NoTools, agent::store::AgentStore,
 };
+#[cfg(feature = "builtin-agent")]
 use bicycle_protocol::{openai, v1::ErrorCode};
+#[cfg(feature = "builtin-agent")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "builtin-agent")]
 use serde_json::Value;
+#[cfg(feature = "builtin-agent")]
 use tokio::sync::mpsc;
+#[cfg(feature = "builtin-agent")]
 use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "builtin-agent")]
 use crate::{
     config::RouterConfig,
     control::models::repo::ModelRepository,
@@ -38,6 +45,7 @@ use crate::{
 };
 
 /// Dependencies for orchestrating one conversation turn.
+#[cfg(feature = "builtin-agent")]
 #[derive(Clone)]
 pub struct ConversationContext {
     pub config: Arc<RouterConfig>,
@@ -48,6 +56,7 @@ pub struct ConversationContext {
 }
 
 /// Body of `POST /control/sessions/{id}/messages`.
+#[cfg(feature = "builtin-agent")]
 #[derive(Debug, Clone, Deserialize)]
 pub struct SendMessageBody {
     pub content: String,
@@ -70,6 +79,7 @@ pub struct SendMessageBody {
 
 /// One persisted tool step on an assistant message. `ok = None` only appears
 /// while a turn is in flight; stored traces always carry the final outcome.
+#[cfg(feature = "builtin-agent")]
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolTraceEntry {
     pub name: String,
@@ -81,11 +91,14 @@ pub struct ToolTraceEntry {
 }
 
 /// Step name used in the trace for model-call retry records (not a tool).
+#[cfg(feature = "builtin-agent")]
 const RETRY_STEP_NAME: &str = "自动重试";
 /// Step name used in the trace when verification failure escalates SLM -> LLM.
+#[cfg(feature = "builtin-agent")]
 const ESCALATION_STEP_NAME: &str = "模型升级";
 
 /// Update the running tool trace and map an agent event to a stream frame.
+#[cfg(feature = "builtin-agent")]
 fn map_agent_event(
     event: AgentEvent,
     emitted: &mut String,
@@ -164,6 +177,7 @@ fn map_agent_event(
     }
 }
 
+#[cfg(feature = "builtin-agent")]
 fn tool_trace_json(trace: &[ToolTraceEntry]) -> Option<String> {
     if trace.is_empty() {
         None
@@ -173,6 +187,7 @@ fn tool_trace_json(trace: &[ToolTraceEntry]) -> Option<String> {
 }
 
 /// One frame of the native session stream (`data: {...}`).
+#[cfg(feature = "builtin-agent")]
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SessionEvent {
@@ -222,6 +237,7 @@ pub enum SessionEvent {
 }
 
 /// Why a console message turn could not start.
+#[cfg(feature = "builtin-agent")]
 #[derive(Debug, thiserror::Error)]
 pub enum SendMessageError {
     #[error("content is required")]
@@ -250,6 +266,7 @@ pub enum SendMessageError {
 /// NOT cancel the turn: the agent runs to completion and persists the full
 /// reply so a reconnecting client can reload it. Explicit cancellation goes
 /// through [`SessionRuntimes::cancel_turn`] (`POST /control/sessions/{id}/stop`).
+#[cfg(feature = "builtin-agent")]
 pub async fn send_message_stream(
     ctx: &ConversationContext,
     id: &str,
@@ -770,6 +787,7 @@ pub async fn send_message_stream(
 /// 3. the agent profile's preferred model;
 /// 4. a chat model downloaded in the PC repository (phones can pull over LAN);
 /// 5. any chat model in the repository.
+#[cfg(feature = "builtin-agent")]
 fn choose_auto_fallback_model(
     // Online workers in load order: `(active_model, installed_models)`.
     online_workers: &[(Option<String>, Vec<String>)],
@@ -803,6 +821,7 @@ fn choose_auto_fallback_model(
         .map(|(id, _)| id.clone())
 }
 
+#[cfg(feature = "builtin-agent")]
 fn escalation_policy(target: Option<&str>) -> bicycle_llm::EscalationPolicy {
     bicycle_llm::EscalationPolicy {
         targets: target.into_iter().map(str::to_owned).collect(),
@@ -813,6 +832,7 @@ fn escalation_policy(target: Option<&str>) -> bicycle_llm::EscalationPolicy {
 /// Resolve `"auto"` to `(primary_model, escalation_target)`. In SLM cascade
 /// mode the primary model is `routing.slm_model` and the escalation target is
 /// `routing.escalation_model`; otherwise a single concrete model is returned.
+#[cfg(feature = "builtin-agent")]
 async fn resolve_auto_session_model(
     ctx: &ConversationContext,
     user_text: &str,
@@ -881,6 +901,7 @@ async fn resolve_auto_session_model(
         .ok_or(SendMessageError::ModelRequired)
 }
 
+#[cfg(feature = "builtin-agent")]
 fn effective_session_window(
     statuses: &[bicycle_protocol::v1::DeviceStatus],
     model_id: &str,
@@ -904,6 +925,7 @@ fn effective_session_window(
     }
 }
 
+#[cfg(feature = "builtin-agent")]
 struct CachedSession {
     fingerprint: String,
     synced_count: usize,
@@ -913,6 +935,7 @@ struct CachedSession {
     last_used: Instant,
 }
 
+#[cfg(feature = "builtin-agent")]
 fn workspace_rules_digest(root: &std::path::Path) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for name in ["AGENTS.md", "AGENT.md", ".bicycleignore"] {
@@ -924,6 +947,7 @@ fn workspace_rules_digest(root: &std::path::Path) -> u64 {
     hasher.finish()
 }
 
+#[cfg(feature = "builtin-agent")]
 fn history_hash(messages: &[crate::conversations::store::StoredMessage]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for m in messages {
@@ -934,10 +958,12 @@ fn history_hash(messages: &[crate::conversations::store::StoredMessage]) -> u64 
     hasher.finish()
 }
 
+#[cfg(feature = "builtin-agent")]
 async fn send_event(tx: &mpsc::Sender<SessionEvent>, event: SessionEvent) -> bool {
     tx.send(event).await.is_ok()
 }
 
+#[cfg(feature = "builtin-agent")]
 async fn send_saved(
     tx: &mpsc::Sender<SessionEvent>,
     user_message_id: Option<i64>,
@@ -961,18 +987,22 @@ async fn send_saved(
 #[derive(Clone, Default)]
 pub struct SessionRuntimes {
     inner: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    #[cfg(feature = "builtin-agent")]
     agents: Arc<tokio::sync::Mutex<HashMap<String, CachedSession>>>,
+    #[cfg(feature = "builtin-agent")]
     turns: Arc<std::sync::Mutex<HashMap<String, CancellationToken>>>,
 }
 
 /// Keeps a running turn's cancel token registered; removes it on drop once the
 /// single-flight session guard is released (or just before it drops).
+#[cfg(feature = "builtin-agent")]
 struct TurnCancelGuard {
     runtimes: SessionRuntimes,
     session_id: String,
     token: CancellationToken,
 }
 
+#[cfg(feature = "builtin-agent")]
 impl Drop for TurnCancelGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = self.runtimes.turns.lock() {
@@ -987,6 +1017,7 @@ impl std::fmt::Debug for SessionRuntimes {
     }
 }
 
+#[cfg(feature = "builtin-agent")]
 impl SessionRuntimes {
     fn register_turn(&self, session_id: &str) -> TurnCancelGuard {
         let token = CancellationToken::new();
@@ -1020,12 +1051,15 @@ impl SessionRuntimes {
 
 impl SessionRuntimes {
     /// Max cached live session agents kept in memory across turns.
+    #[cfg(feature = "builtin-agent")]
     const MAX_CACHED_AGENTS: usize = 32;
 
+    #[cfg(feature = "builtin-agent")]
     async fn take_agent(&self, session_id: &str) -> Option<CachedSession> {
         self.agents.lock().await.remove(session_id)
     }
 
+    #[cfg(feature = "builtin-agent")]
     async fn put_agent(&self, session_id: String, mut entry: CachedSession) {
         let mut map = self.agents.lock().await;
         entry.last_used = Instant::now();
@@ -1042,6 +1076,7 @@ impl SessionRuntimes {
     }
 
     /// Drop a cached in-memory agent (session deleted or profile changed).
+    #[cfg(feature = "builtin-agent")]
     pub async fn forget_agent(&self, session_id: &str) {
         self.agents.lock().await.remove(session_id);
     }
@@ -1074,6 +1109,7 @@ impl SessionRuntimes {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "builtin-agent")]
     #[test]
     fn retry_events_are_streamed_and_recorded_in_tool_trace() {
         let mut emitted = String::new();
@@ -1122,6 +1158,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "builtin-agent")]
     #[test]
     fn auto_fallback_prefers_loaded_then_installed_then_profile_then_repo() {
         let repo = vec![
@@ -1159,6 +1196,7 @@ mod tests {
         assert_eq!(choose_auto_fallback_model(&[], None, &[]), None);
     }
 
+    #[cfg(feature = "builtin-agent")]
     #[test]
     fn turn_cancel_tokens_cancel_and_clean_up_on_drop() {
         let runtimes = SessionRuntimes::default();
@@ -1173,6 +1211,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "builtin-agent")]
     #[test]
     fn session_window_uses_live_worker_n_ctx_over_catalog() {
         use bicycle_protocol::v1::{DeviceStatus, InferenceParams};

@@ -17,7 +17,7 @@
   - `crates/worker-core/`：平台无关的 Worker 核心（会话、同步、存储/LRU、状态机、队列、`Engine` trait）
   - `crates/worker-llama/`：基于 `llama-sys` 的 `Engine` 实现与 `minijinja` 聊天模板
   - `crates/worker-android/`：Android JNI 桥接（导出 `libbicycle_worker_android.so`）
-  - `crates/router/`：PC 控制面（分层结构：`state.rs`、`server.rs`、`db.rs`、`control/{access,models,nodes}`、`inference/`、`conversations/`、`workspace.rs` 与薄 HTTP 层 `api/{v1,control,public,server}`）
+  - `crates/router/`：PC 控制面（分层结构：`state.rs`、`server.rs`、`db.rs`、`control/{access,models,nodes}`、`inference/`、`conversations/`、`workspace.rs` 与薄 HTTP 层 `api/{v1,control,public,server}`；默认开启 `local-embeddings` 与 `builtin-agent`，`--no-default-features` 可彻底跳过 `bicycle-llm` 与本地 `llama.cpp`）
 - **`evals/`**：私有知识库评测语料与数据集（`evals/kb/`）
 - **`docs/`**：开发环境、协议、HTTP API、会话、知识库、Agent、Android App 与 `llama.cpp` 等专题文档
 - **`examples/`**：配置模板与 Python 调用 / 端到端示例

@@ -237,3 +237,103 @@ async fn sessions_crud_pagination_and_auth() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(not(feature = "builtin-agent"))]
+#[tokio::test]
+async fn rejected_agent_binding_has_no_side_effects_without_builtin_agent() {
+    let dir = temp_dir("no-builtin-agent");
+    std::fs::create_dir_all(dir.join("workspace/sub")).unwrap();
+    let config = RouterConfig {
+        bind: "127.0.0.1".into(),
+        data_dir: dir.clone(),
+        ..RouterConfig::default()
+    };
+    let pairing = Arc::new(PairingManager::load_or_create(&dir, "Test-PC").unwrap());
+    let token = pairing.identity().token.clone();
+    let sessions = Arc::new(SessionStore::open_in_memory().await.unwrap());
+    let repo = Arc::new(ModelRepository::open(dir.join("repo")).unwrap());
+    let downloads = DownloadManager::new(repo.clone(), 1).unwrap();
+
+    let app = build_router(AppState {
+        config: Arc::new(config),
+        repo,
+        registry: Arc::new(std::sync::Mutex::new(
+            DeviceRegistry::load(dir.join("devices.json")).unwrap(),
+        )),
+        workers: ConnectionManager::new(),
+        scheduler: Arc::new(tokio::sync::Mutex::new(Scheduler::default())),
+        pairing,
+        api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
+        sessions,
+        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
+        runtimes: Default::default(),
+        downloads,
+    });
+
+    // POST with a non-empty agent_id fails with 400 and inserts no session.
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/control/sessions",
+        Some(&token),
+        Some(json!({
+            "model_id": "mock-model",
+            "title": "should-not-exist",
+            "workspace": "sub",
+            "agent_id": "reviewer",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, page) = call(&app, "GET", "/control/sessions", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page["sessions"].as_array().unwrap().is_empty());
+
+    // Create a valid session to test rejected PATCH.
+    let (status, created) = call(
+        &app,
+        "POST",
+        "/control/sessions",
+        Some(&token),
+        Some(json!({
+            "model_id": "mock-model",
+            "title": "原始标题",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = created["id"].as_str().unwrap().to_owned();
+
+    // PATCH with a non-empty agent_id and other fields fails with 400 and leaves everything untouched.
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        &format!("/control/sessions/{id}"),
+        Some(&token),
+        Some(json!({
+            "title": "不应生效",
+            "model_id": "other-model",
+            "workspace": "sub",
+            "agent_id": "reviewer",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, detail) = call(
+        &app,
+        "GET",
+        &format!("/control/sessions/{id}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["session"]["title"], "原始标题");
+    assert_eq!(detail["session"]["model_id"], "mock-model");
+    assert_eq!(detail["session"]["workspace"], "");
+    assert_eq!(detail["session"]["agent_id"], Value::Null);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

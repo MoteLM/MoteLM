@@ -1,5 +1,7 @@
 //! Desktop session turns running on the `bicycle-llm` Agent engine.
 
+#![cfg(feature = "builtin-agent")]
+
 mod common;
 
 use std::{

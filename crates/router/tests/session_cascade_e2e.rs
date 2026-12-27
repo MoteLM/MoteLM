@@ -2,6 +2,8 @@
 //! `auto` routes to the SLM first, the deterministic verifier checks its
 //! envelope, and only a failed verification escalates execution to the LLM.
 
+#![cfg(feature = "builtin-agent")]
+
 use std::{
     collections::VecDeque,
     path::PathBuf,

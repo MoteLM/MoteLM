@@ -1,5 +1,7 @@
 //! `/control/agents`: profile CRUD, validation and session binding.
 
+#![cfg(feature = "builtin-agent")]
+
 use std::{
     path::PathBuf,
     sync::Arc,
