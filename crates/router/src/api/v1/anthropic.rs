@@ -51,6 +51,13 @@ pub async fn messages(
     headers: axum::http::HeaderMap,
     crate::api::MessagesJson(mut req, streaming): crate::api::MessagesJson,
 ) -> Response {
+    if req.messages.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "messages: at least one message is required",
+        );
+    }
     let anthropic_hints = upstream::AnthropicHeaderHints::from_headers(&headers);
     // `"model": "auto"` resolves through `[routing]` to a local model or upstream.
     let mut preferred_device = None;
@@ -1426,6 +1433,13 @@ pub async fn count_tokens(
     headers: axum::http::HeaderMap,
     AnthropicJson(req): AnthropicJson<MessageCountTokensParams>,
 ) -> Response {
+    if req.messages.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "messages: at least one message is required",
+        );
+    }
     let anthropic_hints = upstream::AnthropicHeaderHints::from_headers(&headers);
     let model_name = req.model.as_str();
     let mut target_name = model_name.to_owned();
@@ -1460,7 +1474,7 @@ pub async fn count_tokens(
         );
     }
 
-    Json(serde_json::json!({ "input_tokens": estimate_count_tokens(&req) })).into_response()
+    Json(wire::tokens_count(estimate_count_tokens(&req))).into_response()
 }
 
 /// Heuristic input-token count (CJK ≈ 1 token/char, ASCII ≈ 4 chars/token) plus

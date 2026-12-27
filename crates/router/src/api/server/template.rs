@@ -5,11 +5,18 @@ use axum::{
     extract::State,
     response::{IntoResponse, Response},
 };
-use bicycle_protocol::responses::CreateResponse;
+use bicycle_protocol::{
+    openai::CreateChatCompletionRequest,
+    responses::{TokenCountsBody, TokenCountsResource},
+};
 use serde_json::{Value, json};
 
 use crate::{
-    api::server::{LlamaJson, estimate_text_tokens, invalid_request, not_supported},
+    api::{
+        OpenAiJson,
+        errors::openai_error,
+        server::{LlamaJson, estimate_text_tokens, invalid_request, not_supported},
+    },
     inference::tools,
     state::AppState,
 };
@@ -151,15 +158,27 @@ fn estimate_chat_messages(messages: &Value, tools: Option<&Value>) -> u64 {
 }
 
 /// `POST /chat/completions/input_tokens` and `/v1/chat/completions/input_tokens`.
-pub async fn chat_input_tokens(LlamaJson(body): LlamaJson<Value>) -> Response {
+///
+/// Request body is the official SDK `CreateChatCompletionRequest` shape; the
+/// response keeps the standard `response.input_tokens` envelope.
+pub async fn chat_input_tokens(
+    OpenAiJson(req): OpenAiJson<CreateChatCompletionRequest>,
+) -> Response {
+    let body = serde_json::to_value(&req).unwrap_or(Value::Null);
     let Some(messages) = body.get("messages").filter(|m| m.is_array()) else {
-        return invalid_request("\"messages\" must be provided as an array");
+        return openai_error(
+            axum::http::StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "\"messages\" must be provided as an array",
+            Some("messages"),
+            Some("missing_required_parameter"),
+        );
     };
     let input_tokens = estimate_chat_messages(messages, body.get("tools"));
-    Json(json!({
-        "object": "response.input_tokens",
-        "input_tokens": input_tokens,
-    }))
+    Json(TokenCountsResource {
+        object: "response.input_tokens".to_owned(),
+        input_tokens: u32::try_from(input_tokens).unwrap_or(u32::MAX),
+    })
     .into_response()
 }
 
@@ -168,36 +187,34 @@ pub async fn chat_input_tokens(LlamaJson(body): LlamaJson<Value>) -> Response {
 /// `/responses/input_tokens`; local/Anthropic models use the local estimate.
 pub async fn responses_input_tokens(
     axum::extract::State(state): axum::extract::State<crate::state::AppState>,
-    LlamaJson(body): LlamaJson<Value>,
+    OpenAiJson(req): OpenAiJson<TokenCountsBody>,
 ) -> Response {
-    if let Some(model) = body.get("model").and_then(Value::as_str)
+    if let Some(model) = req.model.as_deref()
         && let crate::inference::upstream::ModelTarget::Upstream(provider) =
             crate::inference::upstream::resolve_target(&state.config.upstreams, &state.repo, model)
         && provider.kind == crate::config::UpstreamKind::OpenAi
     {
-        let mut forwarded = body.clone();
+        let mut forwarded = serde_json::to_value(&req).unwrap_or_else(|_| json!({}));
         forwarded["model"] = Value::String(provider.upstream_model(model));
         return crate::inference::upstream::responses_input_tokens(provider, forwarded).await;
     }
-    let req: CreateResponse = match serde_json::from_value(body) {
-        Ok(req) => req,
-        Err(err) => return invalid_request(format!("invalid Responses request: {err}")),
-    };
     let mut total = 3u64;
     if let Some(instructions) = &req.instructions {
         total = total.saturating_add(estimate_text_tokens(instructions));
     }
-    match tools::responses_input_messages(&req.input) {
-        Ok(messages) => {
-            for message in &messages {
-                total = total
-                    .saturating_add(estimate_text_tokens(&message.content))
-                    .saturating_add(4);
+    if let Some(input) = &req.input {
+        match tools::responses_input_messages(input) {
+            Ok(messages) => {
+                for message in &messages {
+                    total = total
+                        .saturating_add(estimate_text_tokens(&message.content))
+                        .saturating_add(4);
+                }
             }
-        }
-        Err(_) => {
-            if let Ok(encoded) = serde_json::to_string(&req.input) {
-                total = total.saturating_add(estimate_text_tokens(&encoded));
+            Err(_) => {
+                if let Ok(encoded) = serde_json::to_string(input) {
+                    total = total.saturating_add(estimate_text_tokens(&encoded));
+                }
             }
         }
     }
@@ -206,10 +223,10 @@ pub async fn responses_input_tokens(
     {
         total = total.saturating_add(estimate_text_tokens(&encoded.to_string()));
     }
-    Json(json!({
-        "object": "response.input_tokens",
-        "input_tokens": total,
-    }))
+    Json(TokenCountsResource {
+        object: "response.input_tokens".to_owned(),
+        input_tokens: u32::try_from(total).unwrap_or(u32::MAX),
+    })
     .into_response()
 }
 

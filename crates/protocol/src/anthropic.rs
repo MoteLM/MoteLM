@@ -26,6 +26,11 @@ pub fn usage(input_tokens: i64, output_tokens: i64) -> Usage {
     from_wire(json!({ "input_tokens": input_tokens, "output_tokens": output_tokens }))
 }
 
+/// Response of `POST /v1/messages/count_tokens` (SDK `MessageTokensCount`).
+pub fn tokens_count(input_tokens: i64) -> MessageTokensCount {
+    from_wire(json!({ "input_tokens": input_tokens }))
+}
+
 /// Non-streaming message response (or `message_start` skeleton when `content` is empty).
 pub fn new_message(
     id: &str,
