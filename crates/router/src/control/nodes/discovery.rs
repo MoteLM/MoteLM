@@ -265,11 +265,9 @@ pub fn advertise_host(config: &crate::config::RouterConfig) -> String {
         return host.clone();
     }
     if let Some(ip) = concrete_bind_ip(&config.bind) {
-        return match ip {
-            IpAddr::V4(v4) => v4.to_string(),
-            // URL and `host:port` consumers need brackets around IPv6 literals.
-            IpAddr::V6(v6) => format!("[{v6}]"),
-        };
+        // Pairing stores this as a bare host/IP. Phones later dial it with
+        // `TcpStream` / TLS `ServerName`, which reject bracketed IPv6.
+        return ip.to_string();
     }
     auto_host().unwrap_or_else(|| "127.0.0.1".to_owned())
 }
@@ -448,7 +446,7 @@ mod tests {
         let mut config = crate::config::RouterConfig::default();
         config.bind = "[::1]".into();
         config.advertise_host = None;
-        assert_eq!(advertise_host(&config), "[::1]");
+        assert_eq!(advertise_host(&config), "::1");
     }
 
     #[test]
