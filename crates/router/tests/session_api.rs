@@ -264,6 +264,7 @@ async fn rejected_agent_binding_has_no_side_effects_without_builtin_agent() {
         workers: ConnectionManager::new(),
         scheduler: Arc::new(tokio::sync::Mutex::new(Scheduler::default())),
         pairing,
+        control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions,
         kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),

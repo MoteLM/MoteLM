@@ -9,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
@@ -29,8 +30,19 @@ pub fn routes() -> Router<AppState> {
         .route("/models/{id}/{file}", get(serve_model_file))
 }
 
-async fn healthz() -> &'static str {
-    "ok"
+#[derive(Debug, Clone, Serialize)]
+struct HealthzResponse {
+    status: &'static str,
+    version: &'static str,
+    protocol_version: u32,
+}
+
+async fn healthz() -> Json<HealthzResponse> {
+    Json(HealthzResponse {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+        protocol_version: bicycle_protocol::PROTOCOL_VERSION,
+    })
 }
 
 /// Authorize the file server: the configured router token, or any paired

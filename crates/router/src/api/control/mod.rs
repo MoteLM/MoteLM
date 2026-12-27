@@ -1,4 +1,4 @@
-//! `/control/*` pairing-token-protected console endpoints.
+//! `/control/*` and versioned `/control/v1/*` control-plane endpoints.
 
 #[cfg(feature = "builtin-agent")]
 pub mod agents;
@@ -19,129 +19,120 @@ use axum::{
 
 use crate::state::AppState;
 
-pub fn routes(_state: &AppState) -> Router<AppState> {
-    let router = Router::new()
-        .route("/control/overview", get(overview::overview))
+/// Stable headless control-plane routes mounted under both `/control/*` and
+/// `/control/v1/*`. Every handler enforces [`crate::api::auth::authorize`].
+fn core_routes() -> Router<AppState> {
+    Router::new()
+        .route("/overview", get(overview::overview))
         .route(
-            "/control/devices/{device_id}",
+            "/devices/{device_id}",
             patch(workers::rename_device).delete(workers::remove_device),
         )
+        .route("/workers/{device_id}/load", post(workers::load_worker))
+        .route("/workers/{device_id}/unload", post(workers::unload_worker))
+        .route("/workers/{device_id}/switch", post(workers::switch_worker))
+        .route("/workers/{device_id}/sync", post(workers::sync_worker))
         .route(
-            "/control/workers/{device_id}/load",
-            post(workers::load_worker),
-        )
-        .route(
-            "/control/workers/{device_id}/unload",
-            post(workers::unload_worker),
-        )
-        .route(
-            "/control/workers/{device_id}/switch",
-            post(workers::switch_worker),
-        )
-        .route(
-            "/control/workers/{device_id}/sync",
-            post(workers::sync_worker),
-        )
-        .route(
-            "/control/workers/{device_id}/sampling",
+            "/workers/{device_id}/sampling",
             put(workers::set_worker_sampling),
         )
         .route(
-            "/control/workers/{device_id}/delete-model",
+            "/workers/{device_id}/delete-model",
             post(workers::delete_worker_model),
         )
-        .route("/control/pairing", get(pairing::pairing))
-        .route("/control/pairing/rotate", post(pairing::rotate_pairing))
-        .route("/control/pairing/requests", get(pairing::pairing_requests))
+        .route("/pairing", get(pairing::pairing))
+        .route("/pairing/rotate", post(pairing::rotate_pairing))
+        .route("/pairing/requests", get(pairing::pairing_requests))
         .route(
-            "/control/pairing/requests/{id}",
+            "/pairing/requests/{id}",
             post(pairing::decide_pairing_request),
         )
         .route(
-            "/control/downloads",
+            "/downloads",
             get(downloads::list_downloads).delete(downloads::clear_downloads),
         )
-        .route("/control/downloads/events", get(downloads::download_events))
+        .route("/downloads/events", get(downloads::download_events))
+        .route("/downloads/{model_id}", post(downloads::start_download))
         .route(
-            "/control/downloads/{model_id}",
-            post(downloads::start_download),
-        )
-        .route(
-            "/control/downloads/{model_id}/cancel",
+            "/downloads/{model_id}/cancel",
             post(downloads::cancel_download),
         )
+        .route("/models/{model_id}", delete(downloads::delete_model))
         .route(
-            "/control/models/{model_id}",
-            delete(downloads::delete_model),
-        )
-        .route(
-            "/control/models/{model_id}/sources/probe",
+            "/models/{model_id}/sources/probe",
             post(downloads::probe_model_sources),
         )
-        .route("/control/logs", get(logs::logs))
+}
+
+/// Additional desktop-console routes kept under `/control/*` only.
+fn console_routes() -> Router<AppState> {
+    let router = Router::new()
+        .route("/logs", get(logs::logs))
         .route(
-            "/control/sessions",
+            "/sessions",
             get(sessions::list_sessions).post(sessions::create_session),
         )
         .route(
-            "/control/sessions/{id}",
+            "/sessions/{id}",
             get(sessions::session_detail)
                 .patch(sessions::update_session)
                 .delete(sessions::delete_session),
         )
         .route(
-            "/control/api-keys",
+            "/api-keys",
             get(api_keys::list_keys).post(api_keys::create_key),
         )
         .route(
-            "/control/api-keys/{id}",
+            "/api-keys/{id}",
             get(api_keys::get_key)
                 .patch(api_keys::update_key)
                 .delete(api_keys::delete_key),
         )
-        .route("/control/api-keys/{id}/rotate", post(api_keys::rotate_key))
+        .route("/api-keys/{id}/rotate", post(api_keys::rotate_key))
         .route(
-            "/control/kb/collections",
+            "/kb/collections",
             get(kb::list_collections).post(kb::create_collection),
         )
+        .route("/kb/collections/{id}", delete(kb::delete_collection))
         .route(
-            "/control/kb/collections/{id}",
-            delete(kb::delete_collection),
-        )
-        .route(
-            "/control/kb/collections/{id}/documents",
+            "/kb/collections/{id}/documents",
             get(kb::list_documents).post(kb::add_document),
         )
-        .route("/control/kb/collections/{id}/search", post(kb::search))
-        .route("/control/kb/query", post(kb::console_query))
-        .route("/control/kb/documents/{id}/chunks", get(kb::list_chunks))
-        .route("/control/kb/documents/{id}", delete(kb::delete_document))
-        .route("/control/workspace", get(workspace::list))
-        .route("/control/workspace/file", get(workspace::file))
+        .route("/kb/collections/{id}/search", post(kb::search))
+        .route("/kb/query", post(kb::console_query))
+        .route("/kb/documents/{id}/chunks", get(kb::list_chunks))
+        .route("/kb/documents/{id}", delete(kb::delete_document))
+        .route("/workspace", get(workspace::list))
+        .route("/workspace/file", get(workspace::file))
         .route(
-            "/control/workspace/dirs",
+            "/workspace/dirs",
             get(workspace::dirs).post(workspace::create_dir),
         )
-        .route("/control/workspace/roots", post(workspace::add_root))
-        .route("/control/workspace/browse", get(workspace::browse));
+        .route("/workspace/roots", post(workspace::add_root))
+        .route("/workspace/browse", get(workspace::browse));
 
     #[cfg(feature = "builtin-agent")]
     let router = router
+        .route("/sessions/{id}/messages", post(sessions::send_message))
+        .route("/sessions/{id}/stop", post(sessions::stop_message))
         .route(
-            "/control/sessions/{id}/messages",
-            post(sessions::send_message),
-        )
-        .route("/control/sessions/{id}/stop", post(sessions::stop_message))
-        .route(
-            "/control/agents",
+            "/agents",
             get(agents::list_agents).post(agents::create_agent),
         )
         .route(
-            "/control/agents/{id}",
+            "/agents/{id}",
             get(agents::get_agent)
                 .patch(agents::update_agent)
                 .delete(agents::delete_agent),
         );
 
     router
+}
+
+pub fn routes(_state: &AppState) -> Router<AppState> {
+    let control = core_routes()
+        .merge(console_routes())
+        .nest("/v1", core_routes());
+
+    Router::new().nest("/control", control)
 }

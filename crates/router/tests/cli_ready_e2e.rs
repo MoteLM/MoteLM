@@ -128,7 +128,10 @@ async fn ephemeral_ports_propagate_to_pairing_and_model_pull() {
         .await
         .unwrap();
     assert_eq!(health.status(), reqwest::StatusCode::OK);
-    assert_eq!(health.text().await.unwrap(), "ok");
+    let health_body: Value = health.json().await.unwrap();
+    assert_eq!(health_body["status"], "ok");
+    assert_eq!(health_body["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(health_body["protocol_version"], PROTOCOL_VERSION);
 
     let token = read_control_token(&dir);
     let pairing: Value = client
@@ -292,7 +295,10 @@ file = true
         .await
         .unwrap();
     assert_eq!(health.status(), reqwest::StatusCode::OK);
-    assert_eq!(health.text().await.unwrap(), "ok");
+    let health_body: Value = health.json().await.unwrap();
+    assert_eq!(health_body["status"], "ok");
+    assert_eq!(health_body["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(health_body["protocol_version"], PROTOCOL_VERSION);
 
     let token = read_control_token(&dir);
     let pairing: Value = client
