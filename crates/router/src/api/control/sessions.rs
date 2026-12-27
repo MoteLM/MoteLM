@@ -109,26 +109,24 @@ pub async fn create_session(
     if body.model_id.trim().is_empty() {
         return Err(RouterError::bad_request("model_id is required"));
     }
-    let title = body.title.as_deref().unwrap_or_default();
-    let mut session = state.sessions.create(&body.model_id, title).await?;
-    if let Some(workspace) = body.workspace.as_deref().map(str::trim)
-        && !workspace.is_empty()
-    {
+    let workspace = body
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(workspace) = workspace {
         crate::workspace::resolve_workspace(
             &state.config.data_dir.join("workspace"),
             &state.workspace_roots().await,
             workspace,
         )?;
-        state.sessions.set_workspace(&session.id, workspace).await?;
-        session = state
-            .sessions
-            .get(&session.id)
-            .await?
-            .ok_or_else(|| RouterError::session_not_found(&session.id))?;
     }
-    if let Some(agent_id) = body.agent_id.as_deref().map(str::trim)
-        && !agent_id.is_empty()
-    {
+    let agent_id = body
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(agent_id) = agent_id {
         #[cfg(not(feature = "builtin-agent"))]
         {
             let _ = agent_id;
@@ -137,22 +135,34 @@ pub async fn create_session(
             ));
         }
         #[cfg(feature = "builtin-agent")]
-        {
-            if state.agents().get(agent_id).await?.is_none() {
-                return Err(RouterError::bad_request(format!(
-                    "agent {agent_id:?} not found"
-                )));
-            }
-            state
-                .sessions
-                .set_agent(&session.id, Some(agent_id))
-                .await?;
-            session = state
-                .sessions
-                .get(&session.id)
-                .await?
-                .ok_or_else(|| RouterError::session_not_found(&session.id))?;
+        if state.agents().get(agent_id).await?.is_none() {
+            return Err(RouterError::bad_request(format!(
+                "agent {agent_id:?} not found"
+            )));
         }
+    }
+
+    let title = body.title.as_deref().unwrap_or_default();
+    let mut session = state.sessions.create(&body.model_id, title).await?;
+    let mut updated = false;
+    if let Some(workspace) = workspace {
+        state.sessions.set_workspace(&session.id, workspace).await?;
+        updated = true;
+    }
+    #[cfg(feature = "builtin-agent")]
+    if let Some(agent_id) = agent_id {
+        state
+            .sessions
+            .set_agent(&session.id, Some(agent_id))
+            .await?;
+        updated = true;
+    }
+    if updated {
+        session = state
+            .sessions
+            .get(&session.id)
+            .await?
+            .ok_or_else(|| RouterError::session_not_found(&session.id))?;
     }
     Ok((StatusCode::CREATED, Json(session)))
 }
@@ -187,35 +197,24 @@ pub async fn update_session(
 ) -> Result<Json<SessionSummary>, RouterError> {
     authorize(&state, &headers)?;
 
-    if let Some(title) = body.title
-        && !state.sessions.rename(&id, &title).await?
+    if let Some(model_id) = body.model_id.as_deref()
+        && model_id.trim().is_empty()
     {
-        return Err(RouterError::session_not_found(&id));
+        return Err(RouterError::bad_request("model_id must not be empty"));
     }
-    if let Some(model_id) = body.model_id {
-        if model_id.trim().is_empty() {
-            return Err(RouterError::bad_request("model_id must not be empty"));
-        }
-        if !state.sessions.set_model(&id, &model_id).await? {
-            return Err(RouterError::session_not_found(&id));
-        }
-        // The old placement (and its KV) no longer belongs to this session.
-        state.scheduler.lock().await.release_session(&id);
-    }
-    if let Some(workspace) = body.workspace {
-        let workspace = workspace.trim();
+    let workspace = body.workspace.as_deref().map(str::trim);
+    if let Some(workspace) = workspace {
         crate::workspace::resolve_workspace(
             &state.config.data_dir.join("workspace"),
             &state.workspace_roots().await,
             workspace,
         )?;
-        if !state.sessions.set_workspace(&id, workspace).await? {
-            return Err(RouterError::session_not_found(&id));
-        }
     }
-    if let Some(agent_id) = body.agent_id {
-        let agent_id = agent_id.trim();
-        let agent_id = (!agent_id.is_empty()).then_some(agent_id);
+    let agent_update = body.agent_id.as_deref().map(|raw| {
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then_some(trimmed)
+    });
+    if let Some(agent_id) = agent_update {
         #[cfg(not(feature = "builtin-agent"))]
         if agent_id.is_some() {
             return Err(RouterError::bad_request(
@@ -230,9 +229,29 @@ pub async fn update_session(
                 "agent {agent_id:?} not found"
             )));
         }
-        if !state.sessions.set_agent(&id, agent_id).await? {
+    }
+
+    if let Some(title) = body.title
+        && !state.sessions.rename(&id, &title).await?
+    {
+        return Err(RouterError::session_not_found(&id));
+    }
+    if let Some(model_id) = body.model_id {
+        if !state.sessions.set_model(&id, &model_id).await? {
             return Err(RouterError::session_not_found(&id));
         }
+        // The old placement (and its KV) no longer belongs to this session.
+        state.scheduler.lock().await.release_session(&id);
+    }
+    if let Some(workspace) = workspace
+        && !state.sessions.set_workspace(&id, workspace).await?
+    {
+        return Err(RouterError::session_not_found(&id));
+    }
+    if let Some(agent_id) = agent_update
+        && !state.sessions.set_agent(&id, agent_id).await?
+    {
+        return Err(RouterError::session_not_found(&id));
     }
 
     let session = state
