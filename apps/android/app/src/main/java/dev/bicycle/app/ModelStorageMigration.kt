@@ -1,9 +1,31 @@
 package dev.bicycle.app
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+/** Localized error text used by the pure migration engine. */
+internal data class MigrationStrings(
+    val cannotCreatePublicDir: (String) -> String = {
+        "Cannot create the public model directory: $it"
+    },
+    val insufficientSpace: (String, String) -> String = { need, available ->
+        "Not enough space on the target storage: migration needs $need, available $available"
+    },
+) {
+    companion object {
+        fun from(context: Context): MigrationStrings = MigrationStrings(
+            cannotCreatePublicDir = {
+                context.getString(R.string.storage_error_create_public_dir, it)
+            },
+            insufficientSpace = { need, available ->
+                context.getString(R.string.storage_error_insufficient_space, need, available)
+            },
+        )
+    }
+}
 
 /** 迁移过程中向 UI 汇报的进度。 */
 data class MigrationProgress(
@@ -59,13 +81,17 @@ internal object ModelStorageMigration {
         legacy: File,
         target: File,
         allowCopy: Boolean,
+        strings: MigrationStrings = MigrationStrings(),
         onProgress: ((MigrationProgress) -> Unit)? = null,
     ): MigrationResult {
         if (legacy.absolutePath == target.absolutePath) {
             return MigrationResult()
         }
         if (!target.isDirectory && !target.mkdirs()) {
-            return MigrationResult(failedEntries = 1, error = "无法创建公共模型目录：${target.absolutePath}")
+            return MigrationResult(
+                failedEntries = 1,
+                error = strings.cannotCreatePublicDir(target.absolutePath),
+            )
         }
 
         val entries = if (legacy.isDirectory) {
@@ -88,7 +114,10 @@ internal object ModelStorageMigration {
                     if (available > 0 && available < totalCopyBytes) {
                         return MigrationResult(
                             failedEntries = 1,
-                            error = "目标存储空间不足：迁移需要 ${formatSize(totalCopyBytes)}，可用 ${formatSize(available)}",
+                            error = strings.insufficientSpace(
+                                formatSize(totalCopyBytes),
+                                formatSize(available),
+                            ),
                         )
                     }
                 }

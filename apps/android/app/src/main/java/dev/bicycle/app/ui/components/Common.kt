@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.bicycle.app.R
 import dev.bicycle.app.ui.theme.BicycleThemeTokens
 import dev.bicycle.app.ui.theme.MonoFontFamily
 import kotlinx.coroutines.delay
@@ -84,15 +86,35 @@ fun formatBytes(bytes: Long): String {
     return if (unit == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, units[unit])
 }
 
-/** Unix seconds -> "3 分钟前". */
-fun formatRelativeTime(unixSeconds: Long): String {
-    if (unixSeconds <= 0) return "-"
-    val delta = System.currentTimeMillis() / 1000 - unixSeconds
+/** Locale-independent bucket for a relative timestamp, rendered in the UI. */
+sealed interface RelativeTime {
+    data object JustNow : RelativeTime
+    data class Minutes(val value: Long) : RelativeTime
+    data class Hours(val value: Long) : RelativeTime
+    data class Days(val value: Long) : RelativeTime
+}
+
+/** Unix seconds -> relative-time bucket; null when unknown. */
+fun relativeTimeOf(unixSeconds: Long, nowMs: Long = System.currentTimeMillis()): RelativeTime? {
+    if (unixSeconds <= 0) return null
+    val delta = nowMs / 1000 - unixSeconds
     return when {
-        delta < 60 -> "刚刚"
-        delta < 3600 -> "${delta / 60} 分钟前"
-        delta < 86400 -> "${delta / 3600} 小时前"
-        else -> "${delta / 86400} 天前"
+        delta < 60 -> RelativeTime.JustNow
+        delta < 3600 -> RelativeTime.Minutes(delta / 60)
+        delta < 86400 -> RelativeTime.Hours(delta / 3600)
+        else -> RelativeTime.Days(delta / 86400)
+    }
+}
+
+/** Unix seconds -> localized relative time such as "3 min ago". */
+@Composable
+fun formatRelativeTime(unixSeconds: Long): String {
+    return when (val relative = relativeTimeOf(unixSeconds)) {
+        null -> "-"
+        RelativeTime.JustNow -> stringResource(R.string.time_just_now)
+        is RelativeTime.Minutes -> stringResource(R.string.time_minutes_ago, relative.value.toInt())
+        is RelativeTime.Hours -> stringResource(R.string.time_hours_ago, relative.value.toInt())
+        is RelativeTime.Days -> stringResource(R.string.time_days_ago, relative.value.toInt())
     }
 }
 
@@ -567,7 +589,7 @@ fun InfoRow(
             ) {
                 Icon(
                     Icons.Filled.ContentCopy,
-                    contentDescription = "复制 $label",
+                    contentDescription = stringResource(R.string.common_copy_label, label),
                     modifier = Modifier.size(15.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -675,7 +697,7 @@ fun CompactSearchBar(
                     IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
                         Icon(
                             Icons.Filled.Close,
-                            contentDescription = "清空搜索",
+                            contentDescription = stringResource(R.string.common_clear_search),
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -730,9 +752,10 @@ fun LinkDiagnostics(
             val seconds = ((retryInMs + 999) / 1000).toInt()
             Text(
                 when {
-                    attempts > 0 && seconds > 0 -> "连接重试第 $attempts 次 · ${seconds}s 后再次尝试"
-                    attempts > 0 -> "连接重试第 $attempts 次 · 正在自动重连"
-                    else -> "连接诊断"
+                    attempts > 0 && seconds > 0 ->
+                        stringResource(R.string.link_retry_waiting, attempts, seconds)
+                    attempts > 0 -> stringResource(R.string.link_retry_reconnecting, attempts)
+                    else -> stringResource(R.string.link_diagnostics_title)
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = tokens.onWarnContainer,
@@ -755,31 +778,30 @@ fun LinkDiagnostics(
             )
         }
         Text(
-            "排查建议：确认同一局域网 Wi-Fi · PC 控制台已运行 · 防火墙放行 TCP 8444 / UDP 37020",
+            stringResource(R.string.link_advice),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-/** Turns the raw transport error into one actionable sentence (null = no idea). */
+/** Turns the raw transport error into one actionable localized sentence. */
+@Composable
 fun linkHint(error: String): String? {
     val text = error.lowercase()
     return when {
-        text.contains("refused") ->
-            "PC 端拒绝了连接：确认 PC 控制台已启动，地址和端口正确。"
+        text.contains("refused") -> stringResource(R.string.link_hint_refused)
         text.contains("timed out") || text.contains("timeout") || text.contains("deadline") ->
-            "连接超时：确认手机与 PC 在同一 Wi-Fi，Windows 防火墙放行 8444。"
+            stringResource(R.string.link_hint_timeout)
         text.contains("unreachable") || text.contains("no route") ->
-            "地址不可达：PC 可能换了 IP，点「重连」或重新搜索路由器。"
+            stringResource(R.string.link_hint_unreachable)
         text.contains("certificate") || text.contains("tls") || text.contains("handshake") ->
-            "TLS 握手失败：证书指纹不匹配，PC 可能重装过，需要重新扫码配对。"
+            stringResource(R.string.link_hint_tls)
         text.contains("unauthenticated") || text.contains("invalid credential") ->
-            "认证失败：配对已失效，请在「配对与连接」页重新扫码。"
+            stringResource(R.string.link_hint_auth)
         text.contains("protocol version") || text.contains("failed_precondition") ->
-            "协议版本不一致：请升级 App 或 PC 端。"
-        text.contains("resource exhausted") ->
-            "失败次数过多，PC 端暂时冷却，稍后会自动重试。"
+            stringResource(R.string.link_hint_protocol)
+        text.contains("resource exhausted") -> stringResource(R.string.link_hint_cooldown)
         else -> null
     }
 }
@@ -813,8 +835,8 @@ fun ConfirmDialog(
     text: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    confirmLabel: String = "确定",
-    dismissLabel: String = "取消",
+    confirmLabel: String? = null,
+    dismissLabel: String? = null,
     destructive: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -843,10 +865,12 @@ fun ConfirmDialog(
                 } else {
                     ButtonDefaults.textButtonColors()
                 },
-            ) { Text(confirmLabel) }
+            ) { Text(confirmLabel ?: stringResource(R.string.common_confirm)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(dismissLabel) }
+            TextButton(onClick = onDismiss) {
+                Text(dismissLabel ?: stringResource(R.string.common_cancel))
+            }
         },
     )
 }

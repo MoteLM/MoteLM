@@ -38,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.bicycle.app.ModelStorage
+import dev.bicycle.app.R
 import dev.bicycle.app.core.AppConfig
 import dev.bicycle.app.state.ModelCatalog
 import dev.bicycle.app.state.ModelSnapshot
@@ -109,9 +111,15 @@ fun StorageScreen(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionCard(
-            title = "配额与容量占用",
+            title = stringResource(R.string.storage_quota_section_title),
             icon = Icons.Filled.Storage,
-            trailing = { StatusChip("$percent% 配额已用", Tone.Brand, mono = true) },
+            trailing = {
+                StatusChip(
+                    stringResource(R.string.storage_quota_used_chip, percent),
+                    Tone.Brand,
+                    mono = true,
+                )
+            },
         ) {
             Row(
                 verticalAlignment = Alignment.Bottom,
@@ -153,39 +161,42 @@ fun StorageScreen(modifier: Modifier = Modifier) {
 
             HorizontalDivider(color = tokens.cardBorder)
 
-            InfoRow("已就绪模型数", "${snapshot.models.count { it.installed }} 个")
-            InfoRow("模型已占空间", formatBytes(snapshot.usedBytes), mono = true)
-            InfoRow("模型存储配额", formatBytes(snapshot.quotaBytes), mono = true)
-            InfoRow("磁盘剩余可用", formatBytes(snapshot.freeBytes), mono = true)
+            InfoRow(
+                stringResource(R.string.storage_models_ready),
+                stringResource(R.string.storage_models_ready_value, snapshot.models.count { it.installed }),
+            )
+            InfoRow(stringResource(R.string.storage_models_used), formatBytes(snapshot.usedBytes), mono = true)
+            InfoRow(stringResource(R.string.storage_quota), formatBytes(snapshot.quotaBytes), mono = true)
+            InfoRow(stringResource(R.string.storage_free), formatBytes(snapshot.freeBytes), mono = true)
         }
 
         SectionCard(
-            title = "本地存储目录",
+            title = stringResource(R.string.storage_dir_section_title),
             icon = Icons.Filled.Folder,
         ) {
             InfoRow(
-                label = "路径",
+                label = stringResource(R.string.storage_path),
                 value = modelsDir,
                 mono = true,
                 onCopy = {
                     copyToClipboard(context, modelsDir)
-                    UiMessages.show("已复制模型目录路径")
+                    UiMessages.show(context.getString(R.string.storage_dir_copied))
                 },
             )
             Text(
-                "配额为软上限：当 PC 端下发新模型导致超出配额时，存储引擎会按照最近最少使用 (LRU) 顺序自动淘汰未驻留内存的旧模型。",
+                stringResource(R.string.storage_quota_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         SectionCard(
-            title = "存储卷切换",
+            title = stringResource(R.string.storage_volume_section_title),
             icon = Icons.Filled.Storage,
         ) {
-            InfoRow("当前存储卷", currentVolume.absolutePath, mono = true)
+            InfoRow(stringResource(R.string.storage_current_volume), currentVolume.absolutePath, mono = true)
             Text(
-                "主动切换存储卷时会先停止推理服务，并把当前卷中的模型与 state.json 迁移到目标卷；空间不足或迁移失败时保持原卷不变，可重试。",
+                stringResource(R.string.storage_volume_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -196,14 +207,14 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                         .height(5.dp),
                 )
                 Text(
-                    "正在停止服务并迁移模型数据，请勿关闭应用…",
+                    stringResource(R.string.storage_switching_message),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 if (otherVolumes.isEmpty()) {
                     Text(
-                        "当前没有其他可用的共享存储卷（未检测到可移动 SD 卡）。",
+                        stringResource(R.string.storage_no_other_volumes),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -220,9 +231,9 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                         ) {
                             Text(
                                 if (target.absolutePath == primaryPath) {
-                                    "迁移并切换到手机内置存储"
+                                    stringResource(R.string.storage_switch_to_internal)
                                 } else {
-                                    "迁移并切换到 ${target.absolutePath}"
+                                    stringResource(R.string.storage_switch_to_path, target.absolutePath)
                                 },
                             )
                         }
@@ -230,7 +241,7 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                 }
                 switchError?.let { message ->
                     Text(
-                        "切换失败：$message",
+                        stringResource(R.string.storage_switch_failed, message),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -241,9 +252,13 @@ fun StorageScreen(modifier: Modifier = Modifier) {
 
     switchTarget?.let { target ->
         ConfirmDialog(
-            title = "切换存储卷？",
-            text = "将停止推理服务，并把模型从\n${currentVolume.absolutePath}\n迁移到\n${target.absolutePath}\n迁移期间请勿关闭应用；若空间不足或失败会保留原存储卷配置。",
-            confirmLabel = "停止服务并迁移",
+            title = stringResource(R.string.storage_confirm_title),
+            text = stringResource(
+                R.string.storage_confirm_text,
+                currentVolume.absolutePath,
+                target.absolutePath,
+            ),
+            confirmLabel = stringResource(R.string.storage_confirm_action),
             onConfirm = {
                 val destination = target
                 switchTarget = null
@@ -259,7 +274,7 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                         }
                         if (WorkerService.running) {
                             switching = false
-                            switchError = "推理服务未能停止，请稍后重试"
+                            switchError = context.getString(R.string.storage_worker_stop_failed)
                             return@launch
                         }
                     }
@@ -268,11 +283,13 @@ fun StorageScreen(modifier: Modifier = Modifier) {
                     }
                     switching = false
                     if (result.ok) {
-                        UiMessages.show("存储卷已切换，正在重新加载应用")
+                        UiMessages.show(context.getString(R.string.storage_switched))
                         val activity = context as? Activity
                         if (activity != null) activity.recreate() else epoch++
                     } else {
-                        switchError = result.error.ifEmpty { "切换存储卷失败" }
+                        switchError = result.error.ifEmpty {
+                            context.getString(R.string.storage_switch_error)
+                        }
                     }
                 }
             },
@@ -284,5 +301,7 @@ fun StorageScreen(modifier: Modifier = Modifier) {
 private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("模型目录", text))
+    clipboard.setPrimaryClip(
+        ClipData.newPlainText(context.getString(R.string.storage_clip_label), text),
+    )
 }

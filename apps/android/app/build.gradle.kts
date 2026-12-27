@@ -239,6 +239,8 @@ kotlin {
 dependencies {
     // Versions come from gradle/libs.versions.toml.
     implementation(libs.androidx.core.ktx)
+    // Per-app language selection on Android 12 and lower (AndroidX backport).
+    implementation(libs.androidx.appcompat)
 
     // Compose UI (single activity, Material 3, Navigation Compose).
     implementation(platform(libs.androidx.compose.bom))

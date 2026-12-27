@@ -1,6 +1,8 @@
 package dev.bicycle.app.state
 
 import android.content.Context
+import androidx.annotation.StringRes
+import dev.bicycle.app.R
 import dev.bicycle.app.core.UiPrefs
 import dev.bicycle.app.pairing.PairingStore
 import org.json.JSONArray
@@ -80,12 +82,12 @@ data class RepoCatalogEntry(
         }
 }
 
-enum class RepoSourceOrigin(val label: String) {
-    Unpaired("未连接路由"),
-    RouterHttp("路由端 API (/models)"),
-    CustomHttp("自定义路由 API"),
-    RouterSession("路由端会话流"),
-    RouterCache("路由端离线缓存"),
+enum class RepoSourceOrigin(@param:StringRes val labelRes: Int) {
+    Unpaired(R.string.repo_origin_unpaired),
+    RouterHttp(R.string.repo_origin_router_http),
+    CustomHttp(R.string.repo_origin_custom_http),
+    RouterSession(R.string.repo_origin_router_session),
+    RouterCache(R.string.repo_origin_router_cache),
 }
 
 data class RepoCatalogSnapshot(
@@ -107,6 +109,21 @@ fun ModelSourceInfo.providerBadge(): String {
         lower.contains("modelscope.cn") -> "ModelScope"
         lower.contains("huggingface.co") -> "HuggingFace"
         else -> label
+    }
+}
+
+/** Localized resource for the source badge shown in repository details. */
+@StringRes
+fun ModelSourceInfo.providerBadgeRes(): Int {
+    val lower = url.lowercase()
+    return when {
+        kind == "lan" -> R.string.source_badge_lan
+        kind == "local" -> R.string.source_badge_pc_local
+        lower.contains("hf-mirror.com") -> R.string.source_badge_hf_mirror
+        lower.contains("modelscope.cn") -> R.string.source_badge_modelscope
+        lower.contains("huggingface.co") -> R.string.source_badge_huggingface
+        kind == "hf" -> R.string.source_badge_huggingface
+        else -> R.string.source_badge_local
     }
 }
 
@@ -188,7 +205,10 @@ object RepoCatalog {
      * Parses the JSON payload returned by the PC router's `GET /models` API
      * (`{"models": [...]}` or `[...]`).
      */
-    fun parseCatalogJson(jsonText: String): List<RepoCatalogEntry> {
+    fun parseCatalogJson(
+        jsonText: String,
+        invalidFormatMessage: String = "Invalid repository JSON format",
+    ): List<RepoCatalogEntry> {
         val trimmed = jsonText.trim()
         if (trimmed.isEmpty()) return emptyList()
         val array = when {
@@ -197,7 +217,7 @@ object RepoCatalog {
                 val root = JSONObject(trimmed)
                 root.optJSONArray("models") ?: JSONArray()
             }
-            else -> throw IllegalArgumentException("无效的仓库 JSON 格式")
+            else -> throw IllegalArgumentException(invalidFormatMessage)
         }
 
         return buildList {
@@ -272,7 +292,9 @@ object RepoCatalog {
             if (cacheFile.isFile) cacheFile.readText() else ""
         }.getOrDefault("")
         if (cachedText.isBlank()) return emptyMap()
-        return runCatching { parseCatalogJson(cachedText) }
+        return runCatching {
+            parseCatalogJson(cachedText, context.getString(R.string.repo_error_invalid_json))
+        }
             .getOrDefault(emptyList())
             .associateBy { it.id }
     }
@@ -308,11 +330,17 @@ object RepoCatalog {
         var lastHttpError = ""
         val attemptedUrl = candidateUrls.firstOrNull().orEmpty()
 
+        val invalidJsonMessage = context.getString(R.string.repo_error_invalid_json)
+        val unauthorizedMessage = context.getString(R.string.repo_error_unauthorized)
         for (url in candidateUrls) {
-            val fetched = fetchJson(url = url, bearerToken = token)
+            val fetched = fetchJson(
+                url = url,
+                bearerToken = token,
+                unauthorizedMessage = unauthorizedMessage,
+            )
             if (fetched.isSuccess) {
                 val body = fetched.getOrThrow()
-                val parsed = runCatching { parseCatalogJson(body) }
+                val parsed = runCatching { parseCatalogJson(body, invalidJsonMessage) }
                 if (parsed.isSuccess) {
                     val list = parsed.getOrThrow()
                     saveCache(context, body)
@@ -328,10 +356,14 @@ object RepoCatalog {
                         fetchedAtMs = System.currentTimeMillis(),
                     )
                 } else {
-                    lastHttpError = "路由端 JSON 解析失败：${parsed.exceptionOrNull()?.message}"
+                    lastHttpError = context.getString(
+                        R.string.repo_error_parse_failed,
+                        parsed.exceptionOrNull()?.message.orEmpty(),
+                    )
                 }
             } else {
-                lastHttpError = fetched.exceptionOrNull()?.message ?: "无法请求路由端 /models 接口"
+                lastHttpError = fetched.exceptionOrNull()?.message
+                    ?: context.getString(R.string.repo_error_request_failed)
             }
         }
 
@@ -387,14 +419,15 @@ object RepoCatalog {
         val cacheFile = File(context.filesDir, CACHE_FILE)
         if (cacheFile.isFile) {
             val cachedJson = runCatching { cacheFile.readText() }.getOrDefault("")
-            val parsed = runCatching { parseCatalogJson(cachedJson) }.getOrDefault(emptyList())
+            val parsed = runCatching { parseCatalogJson(cachedJson, invalidJsonMessage) }
+                .getOrDefault(emptyList())
             if (parsed.isNotEmpty()) {
                 return RepoCatalogSnapshot(
                     entries = mergeLiveState(parsed, liveRepo, localModels),
                     origin = RepoSourceOrigin.RouterCache,
                     sourceUrl = attemptedUrl,
                     rawJson = prettyJson(cachedJson),
-                    error = "路由端当前离线，显示上次从路由端获取的仓库缓存（$lastHttpError）",
+                    error = context.getString(R.string.repo_error_offline_cache, lastHttpError),
                     fetchedAtMs = cacheFile.lastModified(),
                 )
             }
@@ -462,7 +495,11 @@ object RepoCatalog {
         return merged
     }
 
-    private fun fetchJson(url: String, bearerToken: String): Result<String> = runCatching {
+    private fun fetchJson(
+        url: String,
+        bearerToken: String,
+        unauthorizedMessage: String,
+    ): Result<String> = runCatching {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 4_000
@@ -475,7 +512,7 @@ object RepoCatalog {
         try {
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                error("HTTP 401 未授权（设备 token 失效，请重新配对或重连路由端）")
+                error(unauthorizedMessage)
             }
             if (code !in 200..299) {
                 error("HTTP $code (${url.substringBefore('?')})")

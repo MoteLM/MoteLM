@@ -1,6 +1,5 @@
 package dev.bicycle.app.state
 
-import dev.bicycle.app.ui.screens.formatEta
 import dev.bicycle.app.ui.screens.formatSpeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -38,11 +37,6 @@ class SyncTasksTest {
         assertEquals("100 B/s", formatSpeed(100.0))
         assertEquals("1.0 KB/s", formatSpeed(1024.0))
         assertEquals("2.5 MB/s", formatSpeed(2.5 * 1024 * 1024))
-        assertEquals("剩 42 秒", formatEta(42))
-        assertEquals("剩 1 分 5 秒", formatEta(65))
-        assertEquals("剩 1 小时 4 分", formatEta(3_840))
-        assertNull(formatEta(null))
-        assertNull(formatEta(0))
     }
 
     private fun task(

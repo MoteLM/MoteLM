@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,7 +62,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.bicycle.app.BuildConfig
+import dev.bicycle.app.R
 import dev.bicycle.app.core.AppConfig
+import dev.bicycle.app.core.AppLanguage
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.core.EnginePrefs
 import dev.bicycle.app.core.ThemeMode
@@ -94,6 +98,7 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onOpenDeviceName: () -> Unit,
     onOpenAppearance: () -> Unit,
+    onOpenLanguage: () -> Unit,
     onOpenConnect: () -> Unit,
     onOpenTuning: () -> Unit,
     onOpenPermissions: () -> Unit,
@@ -116,8 +121,12 @@ fun SettingsScreen(
         WorkerState.refreshStatic(context)
     }
 
-    val tuningSummary = remember(epoch) {
-        val threadsText = if (enginePrefs.threads <= 0) "自动线程" else "${enginePrefs.threads} 线程"
+    val threadsText = if (enginePrefs.threads <= 0) {
+        stringResource(R.string.settings_admin_threads)
+    } else {
+        stringResource(R.string.settings_threads_count, enginePrefs.threads)
+    }
+    val tuningSummary = remember(epoch, threadsText) {
         "$threadsText · KV ${enginePrefs.kvType.uppercase()} · ${enginePrefs.loadMode}"
     }
     val permissionsReady = remember(epoch) {
@@ -129,24 +138,30 @@ fun SettingsScreen(
         val storage = AppConfig.hasPublicAccess(context)
         listOf(notif, battery, storage).count { it }
     }
-    var storageSummary by remember { mutableStateOf("正在读取存储信息…") }
+    var storageSummary by remember {
+        mutableStateOf(context.getString(R.string.settings_reading_storage))
+    }
     LaunchedEffect(epoch) {
         // 在 IO 线程读取 state.json 与 StatFs，避免进入设置页时主线程 I/O。
         storageSummary = withContext(Dispatchers.IO) {
             val snap = ModelCatalog.load(context)
-            "已用 ${formatBytes(snap.usedBytes)} / 配额 ${formatBytes(snap.quotaBytes)}（${snap.models.count { it.installed }} 个模型）"
+            val used = formatBytes(snap.usedBytes)
+            val quota = formatBytes(snap.quotaBytes)
+            val installedCount = snap.models.count { it.installed }
+            context.getString(R.string.settings_storage_summary, used, quota, installedCount)
         }
     }
-    val hardwareSummary = remember {
-        val cores = DeviceInfo.cpuCores()
+    val cpuText = stringResource(R.string.settings_hardware_cpu, DeviceInfo.cpuCores())
+    val hardwareSummary = remember(cpuText) {
         val ram = DeviceInfo.totalMemoryBytes(context)
         val abi = DeviceInfo.primaryAbi()
         listOfNotNull(
-            "$cores 核 CPU",
+            cpuText,
             if (ram > 0) "${formatBytes(ram)} RAM" else null,
             abi.ifEmpty { null },
         ).joinToString(" · ")
     }
+    val languageSummary = stringResource(AppLanguage.current().labelRes)
 
     Column(
         modifier = modifier
@@ -169,26 +184,38 @@ fun SettingsScreen(
             onOpenAppearance = onOpenAppearance,
         )
 
-        SectionHeader("连接与推理引擎")
+        SectionHeader(stringResource(R.string.settings_section_connection))
         SectionCard {
             SettingsRow(
                 icon = Icons.Filled.Hub,
-                title = "配对与连接",
-                subtitle = status.endpoint.ifEmpty { "尚未配置路由端地址" },
+                title = stringResource(R.string.settings_connect_title),
+                subtitle = status.endpoint.ifEmpty { stringResource(R.string.settings_endpoint_empty) },
                 onClick = onOpenConnect,
                 trailing = {
                     when {
-                        status.online -> StatusChip("已连接", Tone.Ok)
-                        status.serviceRunning -> StatusChip("连接中", Tone.Warn)
-                        status.paired -> StatusChip("已停止", Tone.Neutral)
-                        else -> StatusChip("未配对", Tone.Brand)
+                        status.online -> StatusChip(
+                            stringResource(R.string.settings_connect_online),
+                            Tone.Ok,
+                        )
+                        status.serviceRunning -> StatusChip(
+                            stringResource(R.string.settings_connect_connecting),
+                            Tone.Warn,
+                        )
+                        status.paired -> StatusChip(
+                            stringResource(R.string.settings_connect_stopped),
+                            Tone.Neutral,
+                        )
+                        else -> StatusChip(
+                            stringResource(R.string.settings_connect_unpaired),
+                            Tone.Brand,
+                        )
                     }
                 },
             )
             HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
             SettingsRow(
                 icon = Icons.Filled.Tune,
-                title = "模型优化",
+                title = stringResource(R.string.settings_tuning_title),
                 subtitle = tuningSummary,
                 onClick = onOpenTuning,
             )
@@ -196,8 +223,8 @@ fun SettingsScreen(
             SettingsRow(
                 icon = Icons.Filled.Security,
                 iconTone = if (permissionsReady == 3) Tone.Ok else Tone.Warn,
-                title = "保活与权限",
-                subtitle = "自启动、常驻通知、电池无限制与存储权限",
+                title = stringResource(R.string.settings_permissions_title),
+                subtitle = stringResource(R.string.settings_permissions_subtitle),
                 onClick = onOpenPermissions,
                 trailing = {
                     StatusChip(
@@ -209,39 +236,50 @@ fun SettingsScreen(
             )
         }
 
-        SectionHeader("存储与系统信息")
+        SectionHeader(stringResource(R.string.settings_section_system))
         SectionCard {
             SettingsRow(
                 icon = Icons.Filled.Storage,
-                title = "存储空间",
+                title = stringResource(R.string.settings_storage_title),
                 subtitle = storageSummary,
                 onClick = onOpenStorage,
             )
             HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
             SettingsRow(
                 icon = Icons.Filled.Palette,
-                title = "外观详情",
-                subtitle = "界面配色方案与日夜切换规则",
+                title = stringResource(R.string.settings_appearance_title),
+                subtitle = stringResource(R.string.settings_appearance_subtitle),
                 onClick = onOpenAppearance,
             )
             HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
             SettingsRow(
+                icon = Icons.Filled.Translate,
+                title = stringResource(R.string.settings_language_title),
+                subtitle = languageSummary,
+                onClick = onOpenLanguage,
+            )
+            HorizontalDivider(color = BicycleThemeTokens.colors.cardBorder)
+            SettingsRow(
                 icon = Icons.Filled.Info,
-                title = "关于 Bicycle",
-                subtitle = "v${DeviceInfo.appVersion(context).substringBefore(' ')} (${BuildConfig.GIT_HASH}) · 协议 v1",
+                title = stringResource(R.string.settings_about_title),
+                subtitle = stringResource(
+                    R.string.settings_about_subtitle,
+                    DeviceInfo.appVersion(context).substringBefore(' '),
+                    BuildConfig.GIT_HASH,
+                ),
                 onClick = onOpenAbout,
             )
         }
 
         if (status.paired || store.endpoint.isNotEmpty()) {
-            SectionHeader("危险操作")
+            SectionHeader(stringResource(R.string.settings_section_danger))
             SectionCard {
                 SettingsRow(
                     icon = Icons.Filled.DeleteOutline,
                     iconTone = Tone.Error,
-                    title = "清除配对凭据",
+                    title = stringResource(R.string.settings_clear_pairing_title),
                     titleColor = MaterialTheme.colorScheme.error,
-                    subtitle = "停止服务并移除路由端地址、设备令牌与 TLS 指纹（保留本地模型）",
+                    subtitle = stringResource(R.string.settings_clear_pairing_subtitle),
                     showChevron = false,
                     onClick = { confirmClear = true },
                 )
@@ -251,9 +289,9 @@ fun SettingsScreen(
 
     if (confirmClear) {
         ConfirmDialog(
-            title = "清除配对凭据？",
-            text = "将立即停止推理服务并删除已保存的路由地址、设备令牌和证书指纹。已下载到本机的 GGUF 模型文件不会被删除。",
-            confirmLabel = "确认清除",
+            title = stringResource(R.string.settings_clear_pairing_confirm_title),
+            text = stringResource(R.string.settings_clear_pairing_confirm_text),
+            confirmLabel = stringResource(R.string.settings_clear_pairing_confirm),
             destructive = true,
             onConfirm = {
                 confirmClear = false
@@ -263,7 +301,7 @@ fun SettingsScreen(
                 SyncTasks.clearAll(context)
                 clientName = store.clientName
                 WorkerState.refreshStatic(context)
-                UiMessages.show("已清除配对凭据")
+                UiMessages.show(context.getString(R.string.settings_pairing_cleared))
             },
             onDismiss = { confirmClear = false },
         )
@@ -321,7 +359,7 @@ private fun DeviceIdentityCard(
             IconButton(onClick = onEditName) {
                 Icon(
                     Icons.Filled.Edit,
-                    contentDescription = "修改设备名称",
+                    contentDescription = stringResource(R.string.settings_edit_device_name),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(19.dp),
                 )
@@ -338,9 +376,9 @@ private fun QuickThemeCard(
 ) {
     val tokens = BicycleThemeTokens.colors
     val options: List<Triple<ThemeMode, String, ImageVector>> = listOf(
-        Triple(ThemeMode.System, "跟随系统", Icons.Filled.BrightnessAuto),
-        Triple(ThemeMode.Light, "浅色", Icons.Filled.LightMode),
-        Triple(ThemeMode.Dark, "深色", Icons.Filled.DarkMode),
+        Triple(ThemeMode.System, stringResource(R.string.settings_theme_system), Icons.Filled.BrightnessAuto),
+        Triple(ThemeMode.Light, stringResource(R.string.settings_theme_light), Icons.Filled.LightMode),
+        Triple(ThemeMode.Dark, stringResource(R.string.settings_theme_dark), Icons.Filled.DarkMode),
     )
 
     SectionCard {
@@ -349,12 +387,12 @@ private fun QuickThemeCard(
             modifier = Modifier.clickable(onClick = onOpenAppearance),
         ) {
             Text(
-                "界面主题",
+                stringResource(R.string.settings_theme_title),
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "快速切换",
+                stringResource(R.string.settings_quick_switch),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

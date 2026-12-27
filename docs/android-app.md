@@ -149,7 +149,8 @@ Compose 页面 ── collectAsStateWithLifecycle() ── 自动重组
 | `androidx.compose:compose-bom` | 统一 Compose 版本 |
 | `androidx.compose.material3` | 底部导航、卡片、输入框、对话框 |
 | `androidx.navigation:navigation-compose` | 路由与返回栈 |
-| `androidx.activity:activity-compose` | `ComponentActivity`、`enableEdgeToEdge`、ActivityResult |
+| `androidx.appcompat:appcompat` | Android 12 及以下的每应用语言切换（`AppCompatDelegate.setApplicationLocales`） |
+| `androidx.activity:activity-compose` | `AppCompatActivity`、`enableEdgeToEdge`、ActivityResult |
 | `androidx.lifecycle:lifecycle-runtime-compose` | `collectAsStateWithLifecycle`、`LifecycleEventEffect` |
 | `androidx.lifecycle:lifecycle-viewmodel-compose` | `viewModel()` |
 | `androidx.compose.material:material-icons-core` | 底部菜单图标（不引入巨大的 extended 包） |
@@ -167,6 +168,7 @@ apps/android/app/src/main/java/dev/bicycle/app/
 ├── ModelStorageMigration.kt # 私有目录 → 公共目录迁移与 state.json 合并/校验
 ├── core/                    # 平台信息与全局常量
 │   ├── AppConfig.kt         # 公共模型目录（唯一模型根目录）、配额
+│   ├── AppLanguage.kt       # 应用语言（跟随系统 / 简体中文 / English）
 │   ├── OnboardingPrefs.kt   # 首次启动引导完成状态
 │   └── DeviceInfo.kt        # 机型 / 电量 / 内存 / 磁盘
 ├── pairing/                 # 配对数据与表单逻辑
@@ -214,9 +216,16 @@ apps/android/app/src/main/java/dev/bicycle/app/
         ├── PermissionsScreen.kt
         ├── StorageScreen.kt
         ├── AppearanceScreen.kt
+        ├── LanguageScreen.kt  # 语言选择：跟随系统 / 简体中文 / English
         ├── DeviceNameScreen.kt
         └── AboutScreen.kt
 ```
+
+应用文案资源位于：
+
+- `apps/android/app/src/main/res/values/strings.xml`：默认语言（英文）
+- `apps/android/app/src/main/res/values-zh-rCN/strings.xml`：简体中文
+- `apps/android/app/src/main/res/xml/locales_config.xml`：Android 13+ 系统每应用语言列表
 
 包结构规则：根包只放 UI 入口和 JNI 类；其余按功能分包，页面之间不互相
 依赖具体实现，只共享 `state/` 里的可观察状态。
@@ -240,3 +249,16 @@ gradlew.bat -p apps/android :app:assembleDebug
 
 - 通知栏快捷操作（暂停同步、打开同步任务页）
 - 引导页补充扫码配对快捷入口
+
+## 8. 多语言（中 / 英）
+
+当前支持英文（默认资源）与简体中文，方案基于 Android 原生字符串资源，而不是在 Compose 内自建映射表：
+
+- **资源解析**：Compose 页面统一使用 `stringResource(R.string.xxx, ...)`；非 Compose 的日志、通知、错误提示使用 `Context.getString(...)`。带参数的文案使用位置占位符（`%1$s` / `%1$d`），避免拼接句子。
+- **应用内切换**：`core/AppLanguage.kt` 封装 `AppCompatDelegate.setApplicationLocales`（Android 13+ 委托系统 `LocaleManager`，Android 12 及以下由 AppCompat 持久化并重建 Activity）。入口为「设置 → 语言」。
+- **跟随系统**：`System` 对应空 `LocaleList`，由 Android 按系统语言解析资源；系统语言不受支持时回退到默认资源（英文）。
+- **系统集成**：`AndroidManifest.xml` 声明 `android:localeConfig="@xml/locales_config"` 和 `AppLocalesMetadataHolderService`（`autoStoreLocales`），因此 Android 13+ 的「系统设置 → 应用 → Bicycle Worker → 语言」与 App 内选择双向同步。
+- **Activity 约束**：`MainActivity` 与 `QrScannerActivity` 均继承 `AppCompatActivity` 并使用 AppCompat 主题，保证 Android 12 及以下也能应用每应用语言。
+- **状态文案**：`SyncTaskState.labelRes`、`RepoSourceOrigin.labelRes`、`ModelProfile.familyNoteRes`、`ModelSourceInfo.providerBadgeRes()` 返回 `@StringRes`，由 UI 按当前语言解析；持久化的同步任务错误通过 `SyncTaskStrings.from(context)` / `ModelStorage` 等在写入时本地化。
+- **新增文案流程**：同时在 `values/strings.xml` 与 `values-zh-rCN/strings.xml` 中添加同名 key（占位符与顺序保持一致），Kotlin 中通过 `R.string.<key>` 引用；避免在 `ui/` 或 `worker/` 中新增硬编码用户可见中文。
+- **暂不支持**：Rust 侧 tracing 原文与路由端返回的部分错误文本按原语言透传；桌面端（`apps/desktop/`）暂未接入多语言。

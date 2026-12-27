@@ -1,5 +1,6 @@
 package dev.bicycle.app.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -64,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +76,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.bicycle.app.R
 import dev.bicycle.app.core.ThemeMode
 import dev.bicycle.app.pairing.PairingStore
 import dev.bicycle.app.permissions.PermissionActions
@@ -90,6 +93,7 @@ import dev.bicycle.app.ui.screens.AppearanceScreen
 import dev.bicycle.app.ui.screens.ConnectScreen
 import dev.bicycle.app.ui.screens.DeviceNameScreen
 import dev.bicycle.app.ui.screens.HomeScreen
+import dev.bicycle.app.ui.screens.LanguageScreen
 import dev.bicycle.app.ui.screens.LogsScreen
 import dev.bicycle.app.ui.screens.ModelsScreen
 import dev.bicycle.app.ui.screens.PermissionsScreen
@@ -103,49 +107,49 @@ import dev.bicycle.app.ui.theme.BicycleThemeTokens
 /** Bottom-navigation destinations; secondary settings and pairing are detail routes. */
 enum class Destination(
     val route: String,
-    val label: String,
-    val topTitle: String,
-    val topSubtitle: String,
+    @param:StringRes val labelRes: Int,
+    @param:StringRes val topTitleRes: Int,
+    @param:StringRes val topSubtitleRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
 ) {
     Home(
         route = "home",
-        label = "概览",
-        topTitle = "Bicycle",
-        topSubtitle = "推理节点控制台",
+        labelRes = R.string.nav_home_label,
+        topTitleRes = R.string.nav_home_title,
+        topSubtitleRes = R.string.nav_home_subtitle,
         selectedIcon = Icons.Filled.Dashboard,
         unselectedIcon = Icons.Outlined.Dashboard,
     ),
     Models(
         route = "models",
-        label = "模型",
-        topTitle = "本机模型",
-        topSubtitle = "运行状态、启动预载与本机存储",
+        labelRes = R.string.nav_models_label,
+        topTitleRes = R.string.nav_models_title,
+        topSubtitleRes = R.string.nav_models_subtitle,
         selectedIcon = Icons.Filled.Memory,
         unselectedIcon = Icons.Outlined.Memory,
     ),
     Repository(
         route = "repo",
-        label = "仓库",
-        topTitle = "模型仓库",
-        topSubtitle = "浏览目录并同步模型到本机",
+        labelRes = R.string.nav_repo_label,
+        topTitleRes = R.string.nav_repo_title,
+        topSubtitleRes = R.string.nav_repo_subtitle,
         selectedIcon = Icons.Filled.Storefront,
         unselectedIcon = Icons.Outlined.Storefront,
     ),
     Logs(
         route = "logs",
-        label = "日志",
-        topTitle = "运行日志",
-        topSubtitle = "连接、同步与推理事件流",
+        labelRes = R.string.nav_logs_label,
+        topTitleRes = R.string.nav_logs_title,
+        topSubtitleRes = R.string.nav_logs_subtitle,
         selectedIcon = Icons.Filled.Terminal,
         unselectedIcon = Icons.Outlined.Terminal,
     ),
     Settings(
         route = "settings",
-        label = "设置",
-        topTitle = "节点设置",
-        topSubtitle = "设备、推理引擎与后台保活",
+        labelRes = R.string.nav_settings_label,
+        topTitleRes = R.string.nav_settings_title,
+        topSubtitleRes = R.string.nav_settings_subtitle,
         selectedIcon = Icons.Filled.Settings,
         unselectedIcon = Icons.Outlined.Settings,
     ),
@@ -156,6 +160,7 @@ private const val ROUTE_SYNC_TASKS = "sync-tasks"
 private const val ROUTE_TUNING = "tuning"
 private const val ROUTE_DEVICE_NAME = "device-name"
 private const val ROUTE_APPEARANCE = "appearance"
+private const val ROUTE_LANGUAGE = "language"
 private const val ROUTE_PERMISSIONS = "permissions"
 private const val ROUTE_STORAGE = "storage"
 private const val ROUTE_ABOUT = "about"
@@ -240,14 +245,15 @@ fun BicycleApp(
     val syncingNow = status.sync?.phase == "downloading" || status.sync?.phase == "verifying"
 
     val detailTitle = when (currentRoute) {
-        ROUTE_CONNECT -> "配对与连接"
-        ROUTE_SYNC_TASKS -> "模型同步"
-        ROUTE_TUNING -> "模型优化"
-        ROUTE_DEVICE_NAME -> "设备名称"
-        ROUTE_APPEARANCE -> "外观主题"
-        ROUTE_PERMISSIONS -> "保活与权限"
-        ROUTE_STORAGE -> "存储空间"
-        ROUTE_ABOUT -> "关于 Bicycle"
+        ROUTE_CONNECT -> stringResource(R.string.top_connect)
+        ROUTE_SYNC_TASKS -> stringResource(R.string.top_sync_tasks)
+        ROUTE_TUNING -> stringResource(R.string.top_tuning)
+        ROUTE_DEVICE_NAME -> stringResource(R.string.top_device_name)
+        ROUTE_APPEARANCE -> stringResource(R.string.top_appearance)
+        ROUTE_LANGUAGE -> stringResource(R.string.top_language)
+        ROUTE_PERMISSIONS -> stringResource(R.string.top_permissions)
+        ROUTE_STORAGE -> stringResource(R.string.top_storage)
+        ROUTE_ABOUT -> stringResource(R.string.top_about)
         else -> ""
     }
 
@@ -278,13 +284,13 @@ fun BicycleApp(
                                 BicycleAppBadge(boxSize = 34.dp)
                                 Column {
                                     Text(
-                                        currentTab.topTitle,
+                                        stringResource(currentTab.topTitleRes),
                                         style = MaterialTheme.typography.titleLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        currentTab.topSubtitle,
+                                        stringResource(currentTab.topSubtitleRes),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -299,7 +305,10 @@ fun BicycleApp(
                     navigationIcon = {
                         if (currentTab == null) {
                             IconButton(onClick = { navController.popBackStack() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.common_back),
+                                )
                             }
                         }
                     },
@@ -368,7 +377,7 @@ fun BicycleApp(
                                     },
                                     label = {
                                         Text(
-                                            destination.label,
+                                            stringResource(destination.labelRes),
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                             ),
@@ -440,6 +449,7 @@ fun BicycleApp(
                     onThemeModeChange = onThemeModeChange,
                     onOpenDeviceName = { navController.navigate(ROUTE_DEVICE_NAME) },
                     onOpenAppearance = { navController.navigate(ROUTE_APPEARANCE) },
+                    onOpenLanguage = { navController.navigate(ROUTE_LANGUAGE) },
                     onOpenConnect = { navController.navigate(ROUTE_CONNECT) },
                     onOpenTuning = { navController.navigate(ROUTE_TUNING) },
                     onOpenPermissions = { navController.navigate(ROUTE_PERMISSIONS) },
@@ -461,6 +471,7 @@ fun BicycleApp(
                     onThemeModeChange = onThemeModeChange,
                 )
             }
+            detailPage(ROUTE_LANGUAGE) { LanguageScreen() }
             detailPage(ROUTE_PERMISSIONS) { PermissionsScreen() }
             detailPage(ROUTE_STORAGE) { StorageScreen() }
             detailPage(ROUTE_ABOUT) { AboutScreen() }
@@ -481,7 +492,7 @@ private fun SyncTasksAction(onClick: () -> Unit, modifier: Modifier = Modifier) 
                 }
             },
         ) {
-            Icon(Icons.Filled.Sync, contentDescription = "任务列表")
+            Icon(Icons.Filled.Sync, contentDescription = stringResource(R.string.top_task_list))
         }
     }
 }
@@ -492,20 +503,28 @@ private fun RouterStatusCapsule(onClick: () -> Unit, modifier: Modifier = Modifi
     val status by WorkerState.status.collectAsStateWithLifecycle()
     val (label, tone, pulsing) = when {
         status.generating -> Triple(
-            if (status.generatingTokens > 0) "推理中 · ${status.generatingTokens}" else "推理中…",
+            if (status.generatingTokens > 0) {
+                stringResource(R.string.status_generating_tokens, status.generatingTokens)
+            } else {
+                stringResource(R.string.status_generating)
+            },
             Tone.Ok,
             true,
         )
         status.sync?.phase == "downloading" -> Triple(
-            "同步 ${status.sync?.percent ?: 0}%",
+            stringResource(R.string.status_syncing_percent, status.sync?.percent ?: 0),
             Tone.Brand,
             true,
         )
-        status.online && status.llmConnected -> Triple("在线 · 就绪", Tone.Ok, false)
-        status.online -> Triple("已连接", Tone.Ok, false)
-        status.serviceRunning -> Triple("连接中", Tone.Warn, true)
-        status.paired -> Triple("已停止", Tone.Neutral, false)
-        else -> Triple("未配对", Tone.Brand, false)
+        status.online && status.llmConnected -> Triple(
+            stringResource(R.string.status_online_ready),
+            Tone.Ok,
+            false,
+        )
+        status.online -> Triple(stringResource(R.string.status_connected), Tone.Ok, false)
+        status.serviceRunning -> Triple(stringResource(R.string.status_connecting), Tone.Warn, true)
+        status.paired -> Triple(stringResource(R.string.status_stopped), Tone.Neutral, false)
+        else -> Triple(stringResource(R.string.status_unpaired), Tone.Brand, false)
     }
 
     val (bgTarget, fgTarget, borderTarget) = tonePalette(tone)

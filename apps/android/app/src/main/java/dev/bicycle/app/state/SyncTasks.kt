@@ -1,6 +1,8 @@
 package dev.bicycle.app.state
 
 import android.content.Context
+import androidx.annotation.StringRes
+import dev.bicycle.app.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,14 +10,37 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** One entry of the model-sync queue shown on the 仓库 / 同步任务 pages. */
-enum class SyncTaskState(val label: String) {
-    Queued("排队中"),
-    WaitingPc("等待电脑下发"),
-    Downloading("下载中"),
-    Verifying("校验中"),
-    Paused("已暂停"),
-    Done("已完成"),
-    Failed("失败"),
+enum class SyncTaskState(@param:StringRes val labelRes: Int) {
+    Queued(R.string.sync_state_queued),
+    WaitingPc(R.string.sync_state_waiting_pc),
+    Downloading(R.string.sync_state_downloading),
+    Verifying(R.string.sync_state_verifying),
+    Paused(R.string.sync_state_paused),
+    Done(R.string.sync_state_done),
+    Failed(R.string.sync_state_failed),
+}
+
+/** Localized error text used when folding sync state. */
+data class SyncTaskStrings(
+    val failed: String = "Sync failed",
+    val stalled: String = "No progress received for a long time",
+    val pcTimeout: String = "Timed out waiting for the PC to start the transfer",
+    val pcFailed: (String) -> String = { "PC download failed: $it" },
+    val unknownReason: String = "Unknown reason",
+    val pcCancelled: String = "PC download was cancelled. Try again.",
+    val fileMissing: String = "The local model file is missing. Sync again.",
+) {
+    companion object {
+        fun from(context: Context): SyncTaskStrings = SyncTaskStrings(
+            failed = context.getString(R.string.sync_error_failed),
+            stalled = context.getString(R.string.sync_error_stalled),
+            pcTimeout = context.getString(R.string.sync_error_pc_timeout),
+            pcFailed = { context.getString(R.string.sync_error_pc_failed, it) },
+            unknownReason = context.getString(R.string.sync_error_unknown_reason),
+            pcCancelled = context.getString(R.string.sync_error_pc_cancelled),
+            fileMissing = context.getString(R.string.sync_error_file_missing),
+        )
+    }
 }
 
 private val PC_ACTIVE_STATES = setOf("queued", "downloading", "verifying")
@@ -319,11 +344,16 @@ object SyncTasks {
         if (terminal) holdUntil = now + DISPATCH_HOLD_MS
 
         update(context, forcePersist = terminal) { list ->
-            foldProgress(list, sync, now)
+            foldProgress(list, sync, now, SyncTaskStrings.from(context))
         }
     }
 
-    internal fun foldProgress(list: List<SyncTask>, sync: SyncStatus, now: Long): List<SyncTask> {
+    internal fun foldProgress(
+        list: List<SyncTask>,
+        sync: SyncStatus,
+        now: Long,
+        strings: SyncTaskStrings = SyncTaskStrings(),
+    ): List<SyncTask> {
         if (sync.modelId.isEmpty()) return list
         val index = list.indexOfFirst { it.modelId == sync.modelId }
         if (index < 0) {
@@ -417,7 +447,7 @@ object SyncTasks {
                     else -> task.copy(
                         state = SyncTaskState.Failed,
                         speedBps = 0.0,
-                        error = sync.error.ifEmpty { "同步失败" },
+                        error = sync.error.ifEmpty { strings.failed },
                         updatedAt = now,
                     )
                 }
@@ -434,10 +464,15 @@ object SyncTasks {
     /** Marks downloads that stopped sending progress as failed. */
     fun tick(context: Context) {
         val now = System.currentTimeMillis()
-        update(context) { list -> tickList(list, now) }
+        val strings = SyncTaskStrings.from(context)
+        update(context) { list -> tickList(list, now, strings) }
     }
 
-    internal fun tickList(list: List<SyncTask>, now: Long): List<SyncTask> = list.map {
+    internal fun tickList(
+        list: List<SyncTask>,
+        now: Long,
+        strings: SyncTaskStrings = SyncTaskStrings(),
+    ): List<SyncTask> = list.map {
         val lastProgress = maxOf(it.requestedAt, it.lastProgressAt)
         when {
             (it.state == SyncTaskState.Downloading || it.state == SyncTaskState.Verifying) &&
@@ -445,7 +480,7 @@ object SyncTasks {
                 it.copy(
                     state = SyncTaskState.Failed,
                     speedBps = 0.0,
-                    error = "长时间没有收到进度，可能断网或路由端已取消该同步（重试会断点续传）",
+                    error = strings.stalled,
                     updatedAt = now,
                 )
             }
@@ -454,7 +489,7 @@ object SyncTasks {
                 it.copy(
                     state = SyncTaskState.Failed,
                     speedBps = 0.0,
-                    error = "等待电脑端下发超时，请检查路由端下载状态后重试",
+                    error = strings.pcTimeout,
                     updatedAt = now,
                 )
             }
@@ -473,8 +508,9 @@ object SyncTasks {
         repoError: String = "",
     ) {
         val now = System.currentTimeMillis()
+        val strings = SyncTaskStrings.from(context)
         update(context) { list ->
-            mergePcStateList(list, models, repoError, now)
+            mergePcStateList(list, models, repoError, now, strings)
         }
     }
 
@@ -483,6 +519,7 @@ object SyncTasks {
         models: List<RepoModelInfo>?,
         repoError: String,
         now: Long,
+        strings: SyncTaskStrings = SyncTaskStrings(),
     ): List<SyncTask> = list.map { task ->
         val pc = models?.firstOrNull { it.id == task.modelId }
         val withBytes = if (pc != null && pc.pcReceivedBytes > 0) {
@@ -496,13 +533,13 @@ object SyncTasks {
             pc?.downloadState == "failed" -> withBytes.copy(
                 state = SyncTaskState.Failed,
                 speedBps = 0.0,
-                error = "电脑端下载失败：${pc.downloadError.ifEmpty { "未知原因" }}",
+                error = strings.pcFailed(pc.downloadError.ifEmpty { strings.unknownReason }),
                 updatedAt = now,
             )
             pc?.downloadState == "cancelled" -> withBytes.copy(
                 state = SyncTaskState.Failed,
                 speedBps = 0.0,
-                error = "电脑端下载已取消，请重试",
+                error = strings.pcCancelled,
                 updatedAt = now,
             )
             pc != null && pc.downloadState in PC_ACTIVE_STATES -> {
@@ -546,8 +583,9 @@ object SyncTasks {
     fun reconcileInstalled(context: Context, installedIds: Set<String>) {
         ensureLoaded(context)
         val now = System.currentTimeMillis()
+        val strings = SyncTaskStrings.from(context)
         update(context, forcePersist = true) { list ->
-            reconcileInstalledList(list, installedIds, now)
+            reconcileInstalledList(list, installedIds, now, strings)
         }
     }
 
@@ -555,12 +593,13 @@ object SyncTasks {
         list: List<SyncTask>,
         installedIds: Set<String>,
         now: Long,
+        strings: SyncTaskStrings = SyncTaskStrings(),
     ): List<SyncTask> = list.map { task ->
         if (task.state == SyncTaskState.Done && task.modelId !in installedIds) {
             task.copy(
                 state = SyncTaskState.Failed,
                 speedBps = 0.0,
-                error = "本机模型文件缺失（存储目录已变化或未完成迁移），请重新同步",
+                error = strings.fileMissing,
                 updatedAt = now,
             )
         } else {

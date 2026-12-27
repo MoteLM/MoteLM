@@ -9,6 +9,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import dev.bicycle.app.core.AppConfig
+import dev.bicycle.app.R
 import java.io.File
 
 /**
@@ -88,25 +89,40 @@ object ModelStorage {
             return VolumeSwitchResult(ok = true)
         }
         if (!hasPublicAccess(context)) {
-            return VolumeSwitchResult(false, "尚未授予共享存储访问权限")
+            return VolumeSwitchResult(false, context.getString(R.string.storage_error_no_access))
         }
         if (!targetRoot.isDirectory && !targetRoot.mkdirs()) {
-            return VolumeSwitchResult(false, "无法创建目标存储卷目录：${targetRoot.absolutePath}")
+            return VolumeSwitchResult(
+                false,
+                context.getString(R.string.storage_error_create_volume_dir, targetRoot.absolutePath),
+            )
         }
         if (!targetRoot.canWrite()) {
-            return VolumeSwitchResult(false, "目标存储卷不可写：${targetRoot.absolutePath}")
+            return VolumeSwitchResult(
+                false,
+                context.getString(R.string.storage_error_volume_not_writable, targetRoot.absolutePath),
+            )
         }
         val sourceDir = AppConfig.publicDirForRoot(currentRoot)
         val targetDir = AppConfig.publicDirForRoot(targetRoot)
         if (!targetDir.isDirectory && !targetDir.mkdirs()) {
-            return VolumeSwitchResult(false, "无法创建目标模型目录：${targetDir.absolutePath}")
+            return VolumeSwitchResult(
+                false,
+                context.getString(R.string.storage_error_create_target_model_dir, targetDir.absolutePath),
+            )
         }
-        val migration = ModelStorageMigration.migrate(sourceDir, targetDir, allowCopy = true, onProgress)
+        val migration = ModelStorageMigration.migrate(
+            sourceDir,
+            targetDir,
+            allowCopy = true,
+            strings = MigrationStrings.from(context),
+            onProgress = onProgress,
+        )
         if (migration.failedEntries > 0) {
             return VolumeSwitchResult(
                 ok = false,
                 error = migration.error.ifEmpty {
-                    "有 ${migration.failedEntries} 个模型条目未能迁移，请检查目标存储空间后重试"
+                    context.getString(R.string.storage_error_migrate_partial, migration.failedEntries)
                 },
                 migratedEntries = migration.movedEntries,
             )
@@ -163,7 +179,7 @@ object ModelStorage {
             return Preparation(
                 ready = false,
                 dir = target,
-                error = "尚未授予共享存储访问权限，无法读写公共模型目录",
+                error = context.getString(R.string.storage_error_no_access_public),
             )
         }
         val remembered = AppConfig.rememberedVolumeRoot(context)
@@ -171,31 +187,46 @@ object ModelStorage {
             return Preparation(
                 ready = false,
                 dir = target,
-                error = "已选择的存储卷不可用（${remembered.absolutePath}），请重新插入存储卡或改用手机内置存储",
+                error = context.getString(
+                    R.string.storage_error_volume_unavailable,
+                    remembered.absolutePath,
+                ),
             )
         }
         if (!target.isDirectory && !target.mkdirs()) {
             return Preparation(
                 ready = false,
                 dir = target,
-                error = "无法创建公共模型目录：${target.absolutePath}",
+                error = context.getString(R.string.storage_error_create_public_dir, target.absolutePath),
             )
         }
         if (!target.canWrite()) {
             return Preparation(
                 ready = false,
                 dir = target,
-                error = "公共模型目录不可写：${target.absolutePath}",
+                error = context.getString(
+                    R.string.storage_error_public_dir_not_writable,
+                    target.absolutePath,
+                ),
             )
         }
-        val migration = ModelStorageMigration.migrate(legacyDir(context), target, allowCopy, onProgress)
+        val migration = ModelStorageMigration.migrate(
+            legacyDir(context),
+            target,
+            allowCopy,
+            strings = MigrationStrings.from(context),
+            onProgress = onProgress,
+        )
         if (migration.failedEntries > 0) {
             return Preparation(
                 ready = false,
                 dir = target,
                 migratedEntries = migration.movedEntries,
                 error = migration.error.ifEmpty {
-                    "有 ${migration.failedEntries} 个旧模型条目未能迁移到公共目录，请检查存储空间后重试"
+                    context.getString(
+                        R.string.storage_error_migrate_legacy_partial,
+                        migration.failedEntries,
+                    )
                 },
             )
         }

@@ -45,10 +45,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.bicycle.app.R
 import dev.bicycle.app.permissions.PermissionActions
 import dev.bicycle.app.state.SyncTask
 import dev.bicycle.app.state.SyncTaskState
@@ -71,12 +73,21 @@ fun formatSpeed(bytesPerSecond: Double): String {
 }
 
 /** Short ETA text: "剩 3 分 20 秒", "剩 1 小时 4 分". */
+@Composable
 fun formatEta(seconds: Long?): String? {
     if (seconds == null || seconds <= 0) return null
     return when {
-        seconds < 60 -> "剩 ${seconds} 秒"
-        seconds < 3600 -> "剩 ${seconds / 60} 分 ${seconds % 60} 秒"
-        else -> "剩 ${seconds / 3600} 小时 ${(seconds % 3600) / 60} 分"
+        seconds < 60 -> stringResource(R.string.sync_eta_seconds, seconds)
+        seconds < 3600 -> stringResource(
+            R.string.sync_eta_minutes_seconds,
+            seconds / 60,
+            seconds % 60,
+        )
+        else -> stringResource(
+            R.string.sync_eta_hours_minutes,
+            seconds / 3600,
+            (seconds % 3600) / 60,
+        )
     }
 }
 
@@ -84,7 +95,7 @@ fun formatEta(seconds: Long?): String? {
 private fun copyToClipboard(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-    UiMessages.show("已复制$label")
+    UiMessages.show(context.getString(R.string.common_copied_named, label))
 }
 
 private fun SyncTaskState.tone(): Tone = when (this) {
@@ -141,15 +152,15 @@ fun SyncTasksSummaryCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "传输与同步",
+                    stringResource(R.string.sync_transfer_title),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
-                StatusChip(active.state.label, active.state.tone(), withDot = active.active)
+                StatusChip(stringResource(active.state.labelRes), active.state.tone(), withDot = active.active)
                 if (visible.size > 1) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "共 ${visible.size} 项",
+                        stringResource(R.string.sync_task_count, visible.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -158,7 +169,7 @@ fun SyncTasksSummaryCard(
                     onClick = onOpenAll,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 ) {
-                    Text("全部", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.common_all), style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -176,7 +187,7 @@ fun SyncTasksSummaryCard(
                     )
                     val detail = buildString {
                         if (active.state == SyncTaskState.Failed) {
-                            append(active.error.ifEmpty { "同步失败，点右侧重试" })
+                            append(active.error.ifEmpty { stringResource(R.string.sync_failed_hint) })
                             return@buildString
                         }
                         if (active.totalBytes > 0) {
@@ -184,7 +195,7 @@ fun SyncTasksSummaryCard(
                         }
                         if (active.state == SyncTaskState.WaitingPc && active.pcPercent > 0) {
                             if (isNotEmpty()) append(" · ")
-                            append("PC 已下载 ${active.pcPercent}%")
+                            append(stringResource(R.string.sync_pc_downloaded_percent, active.pcPercent))
                         }
                         if (active.active) {
                             formatSpeed(active.speedBps).takeIf { it != "-" }?.let {
@@ -198,13 +209,15 @@ fun SyncTasksSummaryCard(
                         }
                         if (waiting > 1 || (waiting == 1 && active.state != SyncTaskState.Queued && active.state != SyncTaskState.WaitingPc)) {
                             if (isNotEmpty()) append(" · ")
-                            append("排队 $waiting")
+                            append(stringResource(R.string.sync_queued_count, waiting))
                         }
                         if (failedCount > 0) {
                             if (isNotEmpty()) append(" · ")
-                            append("失败 $failedCount")
+                            append(stringResource(R.string.sync_failed_count, failedCount))
                         }
-                    }.ifEmpty { active.error.ifEmpty { active.state.label } }
+                    }.ifEmpty {
+                        active.error.ifEmpty { stringResource(active.state.labelRes) }
+                    }
                     Text(
                         detail,
                         style = MaterialTheme.typography.labelSmall,
@@ -219,7 +232,11 @@ fun SyncTasksSummaryCard(
                         onClick = { onPause(active.modelId) },
                         modifier = Modifier.size(34.dp),
                     ) {
-                        Icon(Icons.Filled.Pause, contentDescription = "暂停同步", modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Filled.Pause,
+                            contentDescription = stringResource(R.string.sync_pause_description),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                     active.state == SyncTaskState.Paused || active.state == SyncTaskState.Failed -> IconButton(
                         onClick = { onResume(active.modelId) },
@@ -227,7 +244,13 @@ fun SyncTasksSummaryCard(
                     ) {
                         Icon(
                             if (active.state == SyncTaskState.Failed) Icons.Filled.Refresh else Icons.Filled.PlayArrow,
-                            contentDescription = if (active.state == SyncTaskState.Failed) "重试同步" else "继续同步",
+                            contentDescription = stringResource(
+                                if (active.state == SyncTaskState.Failed) {
+                                    R.string.sync_retry_description
+                                } else {
+                                    R.string.sync_resume_description
+                                },
+                            ),
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -293,7 +316,7 @@ fun SyncTasksScreen(
                     ) {
                         Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("全部暂停")
+                        Text(stringResource(R.string.sync_pause_all))
                     }
                 }
                 if (resumable.isNotEmpty()) {
@@ -303,7 +326,7 @@ fun SyncTasksScreen(
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("全部继续")
+                        Text(stringResource(R.string.sync_resume_all))
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -314,7 +337,7 @@ fun SyncTasksScreen(
                     ) {
                         Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("清理已结束")
+                        Text(stringResource(R.string.sync_clear_finished))
                     }
                 }
             }
@@ -330,8 +353,8 @@ fun SyncTasksScreen(
             ) {
                 EmptyState(
                     icon = Icons.Filled.CloudDownload,
-                    title = "暂无同步任务",
-                    detail = "在「仓库」页选择模型并点击同步后，任务会显示在这里，并可在后台持续下载。",
+                    title = stringResource(R.string.sync_empty_title),
+                    detail = stringResource(R.string.sync_empty_detail),
                 )
             }
         } else {
@@ -351,7 +374,7 @@ fun SyncTasksScreen(
                 }
                 item {
                     Text(
-                        "同步由前台推理服务在后台执行：暂停会取消当前传输并保留 .part 断点文件，继续时从断点续传；下载完成后自动校验 SHA-256。",
+                        stringResource(R.string.sync_footer_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -428,7 +451,7 @@ private fun SyncTaskCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                StatusChip(task.state.label, tone, withDot = task.active)
+                StatusChip(stringResource(task.state.labelRes), tone, withDot = task.active)
             }
 
             if (task.totalBytes > 0) {
@@ -451,13 +474,28 @@ private fun SyncTaskCard(
                 Text(
                     buildString {
                         if (task.state == SyncTaskState.WaitingPc) {
-                            append("手机等待接收")
+                            append(stringResource(R.string.sync_waiting_phone))
                             if (task.pcReceivedBytes > 0 && task.totalBytes > 0) {
-                                append(" · PC ${task.pcPercent}% ${formatBytes(task.pcReceivedBytes)} / ${formatBytes(task.totalBytes)}")
+                                append(" · ")
+                                append(
+                                    stringResource(
+                                        R.string.sync_pc_progress,
+                                        task.pcPercent,
+                                        formatBytes(task.pcReceivedBytes),
+                                        formatBytes(task.totalBytes),
+                                    ),
+                                )
                             } else if (task.pcReceivedBytes > 0) {
-                                append(" · PC 已下载 ${formatBytes(task.pcReceivedBytes)}")
+                                append(" · ")
+                                append(
+                                    stringResource(
+                                        R.string.sync_pc_downloaded,
+                                        formatBytes(task.pcReceivedBytes),
+                                    ),
+                                )
                             } else if (task.totalBytes > 0) {
-                                append(" · PC 下载中")
+                                append(" · ")
+                                append(stringResource(R.string.sync_pc_downloading))
                             }
                         } else {
                             append("${task.percent}%")
@@ -504,12 +542,18 @@ private fun SyncTaskCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     IconButton(
-                        onClick = { copyToClipboard(context, "同步地址", task.url) },
+                        onClick = {
+                            copyToClipboard(
+                                context,
+                                context.getString(R.string.sync_address_label),
+                                task.url,
+                            )
+                        },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
                             Icons.Filled.ContentCopy,
-                            contentDescription = "复制同步地址",
+                            contentDescription = stringResource(R.string.sync_copy_address),
                             modifier = Modifier.size(14.dp),
                         )
                     }
@@ -541,7 +585,7 @@ private fun SyncTaskCard(
                     ) {
                         Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("暂停", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.common_pause), style = MaterialTheme.typography.labelMedium)
                     }
                     task.state == SyncTaskState.Paused || task.state == SyncTaskState.Failed ->
                         FilledTonalButton(
@@ -560,7 +604,13 @@ private fun SyncTaskCard(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                if (task.state == SyncTaskState.Failed) "重试" else "继续",
+                                stringResource(
+                                    if (task.state == SyncTaskState.Failed) {
+                                        R.string.common_retry
+                                    } else {
+                                        R.string.common_continue
+                                    },
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
@@ -575,7 +625,7 @@ private fun SyncTaskCard(
                         ),
                         contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
                     ) {
-                        Text("移除记录", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.sync_remove_record), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

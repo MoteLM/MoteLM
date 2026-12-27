@@ -2,6 +2,7 @@ package dev.bicycle.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.bicycle.app.R
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.core.UiPrefs
 import dev.bicycle.app.pairing.PairingStore
@@ -96,7 +99,7 @@ import dev.bicycle.app.state.SyncTask
 import dev.bicycle.app.state.SyncTaskState
 import dev.bicycle.app.state.SyncTasks
 import dev.bicycle.app.state.WorkerState
-import dev.bicycle.app.state.providerBadge
+import dev.bicycle.app.state.providerBadgeRes
 import dev.bicycle.app.ui.UiMessages
 import dev.bicycle.app.ui.components.CompactSearchBar
 import dev.bicycle.app.ui.components.EmptyState
@@ -115,12 +118,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal enum class RepoFilter(val label: String) {
-    All("全部"),
-    Chat("对话"),
-    Embedding("向量"),
-    Runnable("可运行"),
-    PcReady("PC 已缓存"),
+internal enum class RepoFilter(@param:StringRes val labelRes: Int) {
+    All(R.string.common_all),
+    Chat(R.string.repo_ui_filter_chat),
+    Embedding(R.string.repo_ui_filter_embedding),
+    Runnable(R.string.repo_ui_filter_runnable),
+    PcReady(R.string.repo_ui_pc_cached),
 }
 
 private fun repoMatchesFilter(
@@ -179,6 +182,8 @@ fun RepositoryScreen(
         if (total > 0) total / (1024 * 1024) else 0L
     }
     val routerBase = remember(store.endpoint) { RepoCatalog.deriveRouterHttpBase(store.endpoint) }
+    val copyRepoUrlLabel = stringResource(R.string.repo_ui_copy_repo_url)
+    val copyRepoJsonLabel = stringResource(R.string.repo_ui_copy_repo_json)
 
     var catalogSnapshot by remember { mutableStateOf(RepoCatalogSnapshot()) }
     var localDiskModels by remember { mutableStateOf(ModelSnapshot()) }
@@ -235,12 +240,12 @@ fun RepositoryScreen(
 
     fun copyText(label: String, text: String) {
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-        UiMessages.show("已复制$label")
+        UiMessages.show(context.getString(R.string.common_copied_named, label))
     }
 
     fun requestModelSync(item: RepoCatalogEntry) {
         if (!store.paired) {
-            UiMessages.show("请先配对并连接 PC 路由端")
+            UiMessages.show(context.getString(R.string.repo_ui_pair_pc_first))
             onOpenConnect()
             return
         }
@@ -252,9 +257,9 @@ fun RepositoryScreen(
         ) {
             UiMessages.show(
                 if (item.downloadedOnPc) {
-                    "已加入同步队列：${item.displayName}"
+                    context.getString(R.string.repo_ui_sync_queued, item.displayName)
                 } else {
-                    "已通知 PC 端下载「${item.displayName}」，完成后自动同步到手机"
+                    context.getString(R.string.repo_ui_pc_download_notified, item.displayName)
                 },
             )
         }
@@ -305,7 +310,7 @@ fun RepositoryScreen(
                 CompactSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = "搜索模型名称、系列、参数量或量化…",
+                    placeholder = stringResource(R.string.repo_ui_search_placeholder),
                 )
             }
 
@@ -321,7 +326,7 @@ fun RepositoryScreen(
                         FilterChip(
                             selected = filter == option,
                             onClick = { filter = option },
-                            label = { Text(option.label) },
+                            label = { Text(stringResource(option.labelRes)) },
                         )
                     }
                 }
@@ -335,15 +340,15 @@ fun RepositoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "目录模型",
+                        stringResource(R.string.repo_ui_catalog_models),
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         if (query.isBlank() && filter == RepoFilter.All) {
-                            "共 ${entries.size} 个"
+                            stringResource(R.string.repo_ui_total_count, entries.size)
                         } else {
-                            "显示 ${visibleEntries.size} / ${entries.size} 个"
+                            stringResource(R.string.repo_ui_showing_count, visibleEntries.size, entries.size)
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -434,7 +439,7 @@ fun RepositoryScreen(
                 pcReady = entries.count { it.downloadedOnPc },
                 installed = entries.count { it.installedOnPhone },
                 loading = refreshing,
-                onCopyUrl = { copyText("仓库地址", it) },
+                onCopyUrl = { copyText(copyRepoUrlLabel, it) },
                 onRefresh = { reload(showIndicator = true) },
                 onConfigUrl = {
                     showSourceSheet = false
@@ -456,7 +461,7 @@ fun RepositoryScreen(
         ) {
             RawJsonSheetContent(
                 snapshot = catalogSnapshot,
-                onCopyAll = { copyText("仓库 JSON", catalogSnapshot.rawJson) },
+                onCopyAll = { copyText(copyRepoJsonLabel, catalogSnapshot.rawJson) },
             )
         }
     }
@@ -469,19 +474,24 @@ fun RepositoryScreen(
             onSave = { nextUrl ->
                 uiPrefs.repoJsonUrl = nextUrl
                 showSourceDialog = false
-                UiMessages.show(if (nextUrl.isEmpty()) "已恢复自动使用路由端仓库" else "已更新仓库数据源")
+                UiMessages.show(
+                    context.getString(
+                        if (nextUrl.isEmpty()) R.string.repo_ui_source_restored_auto else R.string.repo_ui_source_updated,
+                    ),
+                )
                 reload(showIndicator = true)
             },
         )
     }
 }
 
+@Composable
 private fun shortOriginLabel(origin: RepoSourceOrigin): String = when (origin) {
-    RepoSourceOrigin.RouterHttp -> "PC 路由目录"
-    RepoSourceOrigin.RouterSession -> "会话同步"
-    RepoSourceOrigin.CustomHttp -> "自定义源"
-    RepoSourceOrigin.RouterCache -> "离线缓存"
-    RepoSourceOrigin.Unpaired -> "未连接路由"
+    RepoSourceOrigin.RouterHttp -> stringResource(R.string.repo_ui_origin_router_http)
+    RepoSourceOrigin.RouterSession -> stringResource(R.string.repo_ui_origin_router_session)
+    RepoSourceOrigin.CustomHttp -> stringResource(R.string.repo_ui_origin_custom_http)
+    RepoSourceOrigin.RouterCache -> stringResource(R.string.repo_ui_origin_router_cache)
+    RepoSourceOrigin.Unpaired -> stringResource(R.string.repo_ui_origin_unpaired)
 }
 
 private fun originTone(origin: RepoSourceOrigin): Tone = when (origin) {
@@ -543,7 +553,7 @@ private fun RepoSourceStrip(
                     )
                 }
                 Text(
-                    "共 $total 个模型 · PC 缓存 $pcReady · 本机已装 $installed",
+                    stringResource(R.string.repo_ui_source_summary, total, pcReady, installed),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -557,14 +567,14 @@ private fun RepoSourceStrip(
             ) {
                 Icon(
                     Icons.Filled.Refresh,
-                    contentDescription = "刷新目录",
+                    contentDescription = stringResource(R.string.repo_ui_refresh_catalog),
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Icon(
                 Icons.Filled.ChevronRight,
-                contentDescription = "来源与 JSON 设置",
+                contentDescription = stringResource(R.string.repo_ui_source_json_settings),
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.outline,
             )
@@ -600,7 +610,11 @@ private fun SourceErrorStrip(message: String, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text("详情", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+        Text(
+            stringResource(R.string.repo_ui_details),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
     }
 }
 
@@ -619,32 +633,36 @@ private fun RepositoryEmptyState(
     EmptyState(
         icon = Icons.Filled.Storefront,
         title = when {
-            filteredEmpty -> "没有符合条件的模型"
-            unpaired -> "尚未连接 PC 路由端"
-            else -> "暂未获取到仓库目录"
+            filteredEmpty -> stringResource(R.string.repo_ui_empty_filtered_title)
+            unpaired -> stringResource(R.string.repo_ui_empty_unpaired_title)
+            else -> stringResource(R.string.repo_ui_empty_no_catalog_title)
         },
         detail = when {
-            filteredEmpty -> "尝试切换分类标签或清空搜索关键词。"
-            unpaired -> "配对 PC 路由端后即可浏览其模型清单并局域网直传；也可以先配置自定义仓库 API 地址。"
-            else -> "确认 PC 控制台已启动、手机与电脑处于同一网络，或检查仓库 API 端口配置。"
+            filteredEmpty -> stringResource(R.string.repo_ui_empty_filtered_detail)
+            unpaired -> stringResource(R.string.repo_ui_empty_unpaired_detail)
+            else -> stringResource(R.string.repo_ui_empty_no_catalog_detail)
         },
         action = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 when {
-                    filteredEmpty -> OutlinedButton(onClick = onResetFilter) { Text("重置筛选条件") }
+                    filteredEmpty -> OutlinedButton(onClick = onResetFilter) {
+                        Text(stringResource(R.string.repo_ui_reset_filters))
+                    }
                     unpaired -> Button(onClick = onOpenConnect, shape = RoundedCornerShape(12.dp)) {
                         Icon(Icons.Filled.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("前往配对与连接")
+                        Text(stringResource(R.string.repo_ui_go_pairing))
                     }
                     else -> Button(onClick = onRefresh, shape = RoundedCornerShape(12.dp)) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("重新拉取目录")
+                        Text(stringResource(R.string.repo_ui_refetch_catalog))
                     }
                 }
                 if (!filteredEmpty) {
-                    TextButton(onClick = onConfigureSource) { Text("配置自定义 API 地址") }
+                    TextButton(onClick = onConfigureSource) {
+                        Text(stringResource(R.string.repo_ui_configure_custom_api))
+                    }
                 }
             }
         },
@@ -676,18 +694,25 @@ private fun RepoModelCard(
     }
 
     val (badgeLabel, badgeTone) = when {
-        activeOnPhone -> "运行中" to Tone.Ok
-        task?.state == SyncTaskState.Downloading -> "同步 ${task.percent}%" to Tone.Brand
-        task?.state == SyncTaskState.Verifying -> "校验中" to Tone.Brand
-        task?.state == SyncTaskState.WaitingPc -> (if (pcBusy && pcPercent > 0) "PC $pcPercent%" else "等待下发") to Tone.Warn
-        task?.state == SyncTaskState.Queued -> "排队中" to Tone.Brand
-        task?.state == SyncTaskState.Paused -> "已暂停" to Tone.Neutral
-        task?.state == SyncTaskState.Failed -> "同步失败" to Tone.Error
-        entry.installedOnPhone -> "已安装" to Tone.Ok
-        pcBusy -> "PC 拉取中" to Tone.Warn
-        entry.pcDownloadState == "failed" -> "PC 下载失败" to Tone.Error
-        entry.downloadedOnPc -> "PC 已缓存" to Tone.Brand
-        else -> "云端模型" to Tone.Neutral
+        activeOnPhone -> stringResource(R.string.common_running) to Tone.Ok
+        task?.state == SyncTaskState.Downloading ->
+            stringResource(R.string.repo_ui_badge_syncing, task.percent) to Tone.Brand
+        task?.state == SyncTaskState.Verifying -> stringResource(R.string.repo_ui_badge_verifying) to Tone.Brand
+        task?.state == SyncTaskState.WaitingPc -> (
+            if (pcBusy && pcPercent > 0) {
+                stringResource(R.string.repo_ui_badge_pc_percent, pcPercent)
+            } else {
+                stringResource(R.string.repo_ui_badge_waiting_push)
+            }
+        ) to Tone.Warn
+        task?.state == SyncTaskState.Queued -> stringResource(R.string.repo_ui_badge_queued) to Tone.Brand
+        task?.state == SyncTaskState.Paused -> stringResource(R.string.repo_ui_badge_paused) to Tone.Neutral
+        task?.state == SyncTaskState.Failed -> stringResource(R.string.repo_ui_badge_sync_failed) to Tone.Error
+        entry.installedOnPhone -> stringResource(R.string.common_installed) to Tone.Ok
+        pcBusy -> stringResource(R.string.repo_ui_badge_pc_fetching) to Tone.Warn
+        entry.pcDownloadState == "failed" -> stringResource(R.string.repo_ui_badge_pc_download_failed) to Tone.Error
+        entry.downloadedOnPc -> stringResource(R.string.repo_ui_pc_cached) to Tone.Brand
+        else -> stringResource(R.string.repo_ui_badge_cloud_model) to Tone.Neutral
     }
 
     val ramTight = phoneRamMb > 0L && entry.minRamMb > phoneRamMb
@@ -697,17 +722,22 @@ private fun RepoModelCard(
         else -> ""
     }
     val specLine = listOf(
-        if (entry.isEmbedding) "Embedding" else "对话",
+        stringResource(
+            if (entry.isEmbedding) R.string.repo_ui_spec_embedding else R.string.repo_ui_spec_chat,
+        ),
         entry.formattedParams,
         entry.quant,
         if (entry.sizeBytes > 0) formatBytes(entry.sizeBytes) else "",
     ).filter { it.isNotEmpty() }.joinToString(" · ")
     val footnote = when {
         errorText.isNotEmpty() -> ""
-        ramTight -> "建议内存 ${formatBytes(entry.minRamMb * 1024L * 1024L)}，超出本机内存"
-        entry.license.isNotEmpty() -> "许可 ${entry.license}"
-        entry.downloadedOnPc -> "PC 局域网直传，无需重新下载"
-        else -> "查看规格与下载源"
+        ramTight -> stringResource(
+            R.string.repo_ui_footnote_ram_tight,
+            formatBytes(entry.minRamMb * 1024L * 1024L),
+        )
+        entry.license.isNotEmpty() -> stringResource(R.string.repo_ui_footnote_license, entry.license)
+        entry.downloadedOnPc -> stringResource(R.string.repo_ui_footnote_pc_lan)
+        else -> stringResource(R.string.repo_ui_footnote_view_specs)
     }
 
     val shape = RoundedCornerShape(18.dp)
@@ -844,7 +874,7 @@ private fun RepoCardAction(
         ) {
             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp), tint = BicycleThemeTokens.colors.ok)
             Spacer(Modifier.width(4.dp))
-            Text("本机管理", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_manage_local), style = textStyle)
         }
         syncingHere -> FilledTonalButton(
             onClick = {},
@@ -854,7 +884,7 @@ private fun RepoCardAction(
         ) {
             CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(5.dp))
-            Text("同步中", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_syncing), style = textStyle)
         }
         task?.state == SyncTaskState.WaitingPc -> FilledTonalButton(
             onClick = {},
@@ -862,7 +892,12 @@ private fun RepoCardAction(
             shape = RoundedCornerShape(10.dp),
             contentPadding = compactPadding,
         ) {
-            Text(if (pcBusy) "电脑下载中…" else "等待下发…", style = textStyle)
+            Text(
+                stringResource(
+                    if (pcBusy) R.string.repo_ui_action_pc_downloading else R.string.repo_ui_action_waiting_push,
+                ),
+                style = textStyle,
+            )
         }
         task?.state == SyncTaskState.Queued -> FilledTonalButton(
             onClick = {},
@@ -870,7 +905,7 @@ private fun RepoCardAction(
             shape = RoundedCornerShape(10.dp),
             contentPadding = compactPadding,
         ) {
-            Text("排队中…", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_queued), style = textStyle)
         }
         task?.state == SyncTaskState.Paused -> FilledTonalButton(
             onClick = onResume,
@@ -879,7 +914,7 @@ private fun RepoCardAction(
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(3.dp))
-            Text("继续", style = textStyle)
+            Text(stringResource(R.string.common_continue), style = textStyle)
         }
         task?.state == SyncTaskState.Failed -> FilledTonalButton(
             onClick = onResume,
@@ -888,14 +923,14 @@ private fun RepoCardAction(
         ) {
             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("重试", style = textStyle)
+            Text(stringResource(R.string.common_retry), style = textStyle)
         }
         pcBusy -> FilledTonalButton(
             onClick = onSync,
             shape = RoundedCornerShape(10.dp),
             contentPadding = compactPadding,
         ) {
-            Text("排队同步", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_queue_sync), style = textStyle)
         }
         entry.downloadedOnPc -> Button(
             onClick = onSync,
@@ -904,7 +939,7 @@ private fun RepoCardAction(
         ) {
             Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("同步到本机", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_sync_to_device), style = textStyle)
         }
         routerOnline -> Button(
             onClick = onSync,
@@ -913,14 +948,14 @@ private fun RepoCardAction(
         ) {
             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text("拉取并同步", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_fetch_and_sync), style = textStyle)
         }
         else -> OutlinedButton(
             onClick = onOpenConnect,
             shape = RoundedCornerShape(10.dp),
             contentPadding = compactPadding,
         ) {
-            Text("连接后同步", style = textStyle)
+            Text(stringResource(R.string.repo_ui_action_connect_to_sync), style = textStyle)
         }
     }
 }
@@ -944,6 +979,9 @@ private fun RepoModelDetailSheetContent(
     val tokens = BicycleThemeTokens.colors
     var showEntryJson by remember(entry.id) { mutableStateOf(false) }
     val pcBusy = entry.pcDownloadState in setOf("queued", "downloading", "verifying")
+    val modelIdLabel = stringResource(R.string.repo_ui_info_model_id)
+    val downloadLinkLabel = stringResource(R.string.repo_ui_copy_source_link)
+    val modelJsonLabel = stringResource(R.string.repo_ui_copy_model_json)
 
     ModalBottomSheetContentColumn {
         Row(
@@ -961,10 +999,10 @@ private fun RepoModelDetailSheetContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusChip(
                         text = when {
-                            activeOnPhone -> "本机运行中"
-                            entry.installedOnPhone -> "本机已安装"
-                            entry.downloadedOnPc -> "PC 已缓存"
-                            else -> "尚未下载"
+                            activeOnPhone -> stringResource(R.string.repo_ui_detail_active_on_phone)
+                            entry.installedOnPhone -> stringResource(R.string.repo_ui_detail_installed_on_phone)
+                            entry.downloadedOnPc -> stringResource(R.string.repo_ui_pc_cached)
+                            else -> stringResource(R.string.repo_ui_detail_not_downloaded)
                         },
                         tone = when {
                             activeOnPhone || entry.installedOnPhone -> Tone.Ok
@@ -972,7 +1010,7 @@ private fun RepoModelDetailSheetContent(
                             else -> Tone.Neutral
                         },
                     )
-                    if (entry.isEmbedding) StatusChip("向量模型", Tone.Brand)
+                    if (entry.isEmbedding) StatusChip(stringResource(R.string.repo_ui_embedding_model), Tone.Brand)
                 }
             }
         }
@@ -985,7 +1023,7 @@ private fun RepoModelDetailSheetContent(
             ) {
                 Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("前往本机模型管理（加载 / 预载 / 删除）")
+                Text(stringResource(R.string.repo_ui_open_local_models))
             }
             task != null && task.state in setOf(SyncTaskState.Downloading, SyncTaskState.Verifying) -> {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -995,12 +1033,18 @@ private fun RepoModelDetailSheetContent(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "${task.state.label} ${task.percent}% · ${formatBytes(task.receivedBytes)} / ${formatBytes(task.totalBytes)}",
+                            stringResource(
+                                R.string.repo_ui_progress_detail,
+                                stringResource(task.state.labelRes),
+                                task.percent,
+                                formatBytes(task.receivedBytes),
+                                formatBytes(task.totalBytes),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedButton(onClick = onPause) { Text("暂停") }
+                        OutlinedButton(onClick = onPause) { Text(stringResource(R.string.common_pause)) }
                     }
                 }
             }
@@ -1015,15 +1059,20 @@ private fun RepoModelDetailSheetContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (task.state == SyncTaskState.WaitingPc && task.pcReceivedBytes > 0) {
-                                "等待手机接收 · PC 已下载 ${task.pcPercent}%（${formatBytes(task.pcReceivedBytes)} / ${formatBytes(task.totalBytes)}）"
+                                stringResource(
+                                    R.string.repo_ui_progress_waiting_phone,
+                                    task.pcPercent,
+                                    formatBytes(task.pcReceivedBytes),
+                                    formatBytes(task.totalBytes),
+                                )
                             } else {
-                                task.state.label
+                                stringResource(task.state.labelRes)
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedButton(onClick = onPause) { Text("取消排队") }
+                        OutlinedButton(onClick = onPause) { Text(stringResource(R.string.repo_ui_action_cancel_queued)) }
                     }
                 }
             }
@@ -1034,7 +1083,7 @@ private fun RepoModelDetailSheetContent(
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("继续同步到本机")
+                Text(stringResource(R.string.repo_ui_action_resume_sync))
             }
             task?.state == SyncTaskState.Failed -> Button(
                 onClick = onResume,
@@ -1043,7 +1092,7 @@ private fun RepoModelDetailSheetContent(
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("重试同步")
+                Text(stringResource(R.string.repo_ui_action_retry_sync))
             }
             routerOnline -> Button(
                 onClick = onSync,
@@ -1052,7 +1101,15 @@ private fun RepoModelDetailSheetContent(
             ) {
                 Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (entry.downloadedOnPc) "立即从 PC 局域网同步到本机" else "通知 PC 下载并自动同步到本机")
+                Text(
+                    stringResource(
+                        if (entry.downloadedOnPc) {
+                            R.string.repo_ui_action_sync_lan_now
+                        } else {
+                            R.string.repo_ui_action_notify_pc_sync
+                        },
+                    ),
+                )
             }
             else -> OutlinedButton(
                 onClick = onOpenConnect,
@@ -1061,7 +1118,7 @@ private fun RepoModelDetailSheetContent(
             ) {
                 Icon(Icons.Filled.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("连接 PC 路由端以同步此模型")
+                Text(stringResource(R.string.repo_ui_action_connect_to_sync_model))
             }
         }
 
@@ -1069,7 +1126,7 @@ private fun RepoModelDetailSheetContent(
             Text(task.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
-        Text("模型规格", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.repo_ui_detail_specs), style = MaterialTheme.typography.titleSmall)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = tokens.cardSurfaceSubtle,
@@ -1079,29 +1136,44 @@ private fun RepoModelDetailSheetContent(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                InfoRow("模型 ID", entry.id, mono = true, onCopy = { onCopy("模型 ID", entry.id) })
-                if (entry.file.isNotEmpty()) InfoRow("权重文件", entry.file, mono = true)
-                if (entry.sizeBytes > 0) InfoRow("文件体积", formatBytes(entry.sizeBytes), mono = true)
-                if (entry.formattedParams.isNotEmpty()) InfoRow("参数规模", entry.formattedParams, mono = true)
-                if (entry.quant.isNotEmpty()) InfoRow("量化精度", entry.quant, mono = true)
+                InfoRow(modelIdLabel, entry.id, mono = true, onCopy = { onCopy(modelIdLabel, entry.id) })
+                if (entry.file.isNotEmpty()) InfoRow(stringResource(R.string.repo_ui_info_weights_file), entry.file, mono = true)
+                if (entry.sizeBytes > 0) InfoRow(stringResource(R.string.repo_ui_info_file_size), formatBytes(entry.sizeBytes), mono = true)
+                if (entry.formattedParams.isNotEmpty()) InfoRow(stringResource(R.string.repo_ui_info_params), entry.formattedParams, mono = true)
+                if (entry.quant.isNotEmpty()) InfoRow(stringResource(R.string.repo_ui_info_quant), entry.quant, mono = true)
                 if (entry.nCtxMax > 0) {
-                    val ctxText = if (entry.nCtxDefault > 0) "默认 ${entry.nCtxDefault} / 最大 ${entry.nCtxMax}" else "最大 ${entry.nCtxMax}"
-                    InfoRow("上下文窗口", ctxText, mono = true)
+                    val ctxText = if (entry.nCtxDefault > 0) {
+                        stringResource(R.string.repo_ui_info_ctx_default_max, entry.nCtxDefault, entry.nCtxMax)
+                    } else {
+                        stringResource(R.string.repo_ui_info_ctx_max, entry.nCtxMax)
+                    }
+                    InfoRow(stringResource(R.string.repo_ui_info_context_window), ctxText, mono = true)
                 }
                 if (entry.minRamMb > 0) {
                     val fits = phoneRamMb <= 0L || entry.minRamMb <= phoneRamMb
+                    val ramBytes = formatBytes(entry.minRamMb * 1024L * 1024L)
                     InfoRow(
-                        label = "建议物理内存",
-                        value = "${formatBytes(entry.minRamMb * 1024L * 1024L)}" + if (!fits) "（超出本机内存）" else "（本机满足）",
+                        label = stringResource(R.string.repo_ui_info_min_ram),
+                        value = stringResource(
+                            if (fits) R.string.repo_ui_info_ram_ok else R.string.repo_ui_info_ram_exceeds,
+                            ramBytes,
+                        ),
                         valueColor = if (!fits) tokens.warn else tokens.ok,
                     )
                 }
-                if (entry.chatTemplate.isNotEmpty()) InfoRow("对话模板", entry.chatTemplate, mono = true)
-                if (entry.license.isNotEmpty()) InfoRow("许可证", entry.license, mono = true)
+                if (entry.chatTemplate.isNotEmpty()) InfoRow(stringResource(R.string.repo_ui_info_chat_template), entry.chatTemplate, mono = true)
+                if (entry.license.isNotEmpty()) InfoRow(stringResource(R.string.repo_ui_info_license), entry.license, mono = true)
                 if (entry.sha256.isNotEmpty()) {
                     InfoRow("SHA-256", entry.sha256.take(16) + "…", mono = true, onCopy = { onCopy("SHA-256", entry.sha256) })
                 }
-                if (pcBusy) InfoRow("PC 拉取进度", "${if (entry.sizeBytes > 0) ((entry.pcReceivedBytes * 100) / entry.sizeBytes).coerceIn(0, 100) else 0}%", mono = true)
+                if (pcBusy) {
+                    val pcProgress = if (entry.sizeBytes > 0) {
+                        ((entry.pcReceivedBytes * 100) / entry.sizeBytes).coerceIn(0, 100)
+                    } else {
+                        0
+                    }
+                    InfoRow(stringResource(R.string.repo_ui_info_pc_progress), "$pcProgress%", mono = true)
+                }
             }
         }
 
@@ -1109,7 +1181,7 @@ private fun RepoModelDetailSheetContent(
             RepoCatalog.sourcesWithRouter(entry, routerBase)
         }
         if (allSources.isNotEmpty()) {
-            Text("下载源与镜像 (${allSources.size})", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.repo_ui_sources_title, allSources.size), style = MaterialTheme.typography.titleSmall)
             allSources.forEach { src ->
                 val srcShape = RoundedCornerShape(12.dp)
                 Row(
@@ -1127,8 +1199,12 @@ private fun RepoModelDetailSheetContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            StatusChip(src.providerBadge(), Tone.Brand)
-                            Text("优先级 #${src.priority}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            StatusChip(stringResource(src.providerBadgeRes()), Tone.Brand)
+                            Text(
+                                stringResource(R.string.repo_ui_source_priority, src.priority),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Text(
                             src.url,
@@ -1138,8 +1214,12 @@ private fun RepoModelDetailSheetContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = { onCopy("下载源链接", src.url) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "复制下载链接", modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { onCopy(downloadLinkLabel, src.url) }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.repo_ui_copy_download_link),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -1148,9 +1228,17 @@ private fun RepoModelDetailSheetContent(
         if (entry.rawJson.isNotBlank()) {
             HorizontalDivider(color = tokens.cardBorder)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("条目原始 JSON", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onCopy("模型 JSON", entry.rawJson) }) { Text("复制") }
-                TextButton(onClick = { showEntryJson = !showEntryJson }) { Text(if (showEntryJson) "收起" else "展开") }
+                Text(
+                    stringResource(R.string.repo_ui_entry_raw_json),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onCopy(modelJsonLabel, entry.rawJson) }) {
+                    Text(stringResource(R.string.common_copy))
+                }
+                TextButton(onClick = { showEntryJson = !showEntryJson }) {
+                    Text(stringResource(if (showEntryJson) R.string.common_collapse else R.string.common_expand))
+                }
             }
             if (showEntryJson) {
                 Box(
@@ -1209,9 +1297,9 @@ private fun RepoSourceSheetContent(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("仓库目录来源", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.repo_ui_source_sheet_title), style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "目录拉取、API 地址与原始数据",
+                    stringResource(R.string.repo_ui_source_sheet_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1230,17 +1318,24 @@ private fun RepoSourceSheetContent(
             ) {
                 if (snapshot.sourceUrl.isNotEmpty()) {
                     InfoRow(
-                        "接口地址",
+                        stringResource(R.string.repo_ui_info_api_url),
                         snapshot.sourceUrl,
                         mono = true,
                         onCopy = { onCopyUrl(snapshot.sourceUrl) },
                     )
                 }
-                InfoRow("目录模型", "$total 个", mono = true)
-                InfoRow("PC 已缓存", "$pcReady 个", mono = true)
-                InfoRow("本机已安装", "$installed 个", mono = true)
+                InfoRow(stringResource(R.string.repo_ui_catalog_models), stringResource(R.string.repo_ui_count_value, total), mono = true)
+                InfoRow(stringResource(R.string.repo_ui_pc_cached), stringResource(R.string.repo_ui_count_value, pcReady), mono = true)
+                InfoRow(
+                    stringResource(R.string.repo_ui_detail_installed_on_phone),
+                    stringResource(R.string.repo_ui_count_value, installed),
+                    mono = true,
+                )
                 if (snapshot.fetchedAtMs > 0) {
-                    InfoRow("上次获取", formatRelativeTime(snapshot.fetchedAtMs / 1000))
+                    InfoRow(
+                        stringResource(R.string.repo_ui_info_last_fetched),
+                        formatRelativeTime(snapshot.fetchedAtMs / 1000),
+                    )
                 }
             }
         }
@@ -1257,7 +1352,7 @@ private fun RepoSourceSheetContent(
         ) {
             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("刷新目录")
+            Text(stringResource(R.string.repo_ui_refresh_catalog))
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
@@ -1267,7 +1362,7 @@ private fun RepoSourceSheetContent(
             ) {
                 Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("配置 API")
+                Text(stringResource(R.string.repo_ui_configure_api))
             }
             OutlinedButton(
                 onClick = onRawJson,
@@ -1277,7 +1372,7 @@ private fun RepoSourceSheetContent(
             ) {
                 Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("原始 JSON")
+                Text(stringResource(R.string.repo_ui_raw_json))
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -1298,7 +1393,7 @@ private fun RawJsonSheetContent(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("仓库原始 JSON", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.repo_ui_raw_json_sheet_title), style = MaterialTheme.typography.titleLarge)
                 Text(
                     "${shortOriginLabel(snapshot.origin)} · ${snapshot.sourceUrl}",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -1310,7 +1405,7 @@ private fun RawJsonSheetContent(
             FilledTonalButton(onClick = onCopyAll, shape = RoundedCornerShape(10.dp)) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("复制全部")
+                Text(stringResource(R.string.repo_ui_copy_all))
             }
         }
         Box(
@@ -1347,18 +1442,18 @@ private fun RepoSourceConfigDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = tokens.cardSurface,
-        title = { Text("配置仓库 API 地址", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(stringResource(R.string.repo_ui_config_dialog_title), style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "默认根据已配对的 PC 路由端地址自动请求 GET /models 接口。若修改了 HTTP 端口（默认 8443）或使用自建 JSON 接口，可在此指定。",
+                    stringResource(R.string.repo_ui_config_dialog_text),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = urlDraft,
                     onValueChange = { urlDraft = it },
-                    label = { Text("仓库 /models 地址（留空自动）") },
+                    label = { Text(stringResource(R.string.repo_ui_config_url_label)) },
                     placeholder = { Text(autoRouterUrl.ifEmpty { "http://192.168.1.10:8443/models" }) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -1367,7 +1462,7 @@ private fun RepoSourceConfigDialog(
                     trailingIcon = {
                         if (urlDraft.isNotEmpty()) {
                             IconButton(onClick = { urlDraft = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "清空为自动")
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.repo_ui_clear_to_auto))
                             }
                         }
                     },
@@ -1375,7 +1470,7 @@ private fun RepoSourceConfigDialog(
                 )
                 if (autoRouterUrl.isNotEmpty()) {
                     Text(
-                        "自动推导：$autoRouterUrl",
+                        stringResource(R.string.repo_ui_auto_derived, autoRouterUrl),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -1383,14 +1478,14 @@ private fun RepoSourceConfigDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(urlDraft.trim()) }) { Text("保存并刷新") }
+            Button(onClick = { onSave(urlDraft.trim()) }) { Text(stringResource(R.string.repo_ui_save_and_refresh)) }
         },
         dismissButton = {
             Row {
                 if (urlDraft.isNotEmpty()) {
-                    TextButton(onClick = { onSave("") }) { Text("恢复自动") }
+                    TextButton(onClick = { onSave("") }) { Text(stringResource(R.string.repo_ui_restore_auto)) }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
             }
         },
     )

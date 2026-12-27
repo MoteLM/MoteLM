@@ -25,8 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.bicycle.app.R
 import dev.bicycle.app.core.ThemeMode
 import dev.bicycle.app.ui.components.LeadingIcon
 import dev.bicycle.app.ui.components.SectionCard
@@ -48,28 +50,28 @@ fun AppearanceScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SectionCard(
-            title = "主题模式",
-            subtitle = "与 Bicycle PC 控制台保持一致的精密仪表盘配色",
+            title = stringResource(R.string.appearance_section_title),
+            subtitle = stringResource(R.string.appearance_section_subtitle),
             icon = Icons.Filled.Palette,
         ) {
             ThemeOptionCard(
                 icon = Icons.Filled.BrightnessAuto,
-                title = "跟随系统",
-                detail = "根据 Android 系统的深色模式开关自动切换日夜配色。",
+                title = stringResource(R.string.appearance_system_title),
+                detail = stringResource(R.string.appearance_system_detail),
                 selected = themeMode == ThemeMode.System,
                 onClick = { onThemeModeChange(ThemeMode.System) },
             )
             ThemeOptionCard(
                 icon = Icons.Filled.LightMode,
-                title = "始终浅色",
-                detail = "高对比冷灰白底色，适合明亮室内与户外环境查看状态。",
+                title = stringResource(R.string.appearance_light_title),
+                detail = stringResource(R.string.appearance_light_detail),
                 selected = themeMode == ThemeMode.Light,
                 onClick = { onThemeModeChange(ThemeMode.Light) },
             )
             ThemeOptionCard(
                 icon = Icons.Filled.DarkMode,
-                title = "始终深色",
-                detail = "石墨深灰与靛蓝/翠绿高亮（同 PC 控制台风格），夜间常驻更省电护眼。",
+                title = stringResource(R.string.appearance_dark_title),
+                detail = stringResource(R.string.appearance_dark_detail),
                 selected = themeMode == ThemeMode.Dark,
                 onClick = { onThemeModeChange(ThemeMode.Dark) },
             )
@@ -127,7 +129,7 @@ private fun ThemeOptionCard(
             if (selected) {
                 Icon(
                     Icons.Filled.CheckCircle,
-                    contentDescription = "已选中",
+                    contentDescription = stringResource(R.string.appearance_selected),
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }

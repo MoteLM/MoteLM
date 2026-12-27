@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +74,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.bicycle.app.NativeWorker
+import dev.bicycle.app.R
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.discovery.RouterCandidate
 import dev.bicycle.app.discovery.RouterCandidates
@@ -138,7 +140,7 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
 
     fun copyText(label: String, value: String) {
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
-        UiMessages.show("已复制$label")
+        UiMessages.show(context.getString(R.string.common_copied_named, label))
     }
 
     fun discoveredEndpoint(routerId: String): String? {
@@ -158,7 +160,7 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
             ?.trim()
             .orEmpty()
         if (text.isEmpty()) {
-            UiMessages.show("剪贴板为空")
+            UiMessages.show(context.getString(R.string.connect_clipboard_empty))
             return
         }
         payload = text
@@ -168,7 +170,7 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
             val preferred = discoveredEndpoint(preview.routerId) ?: preview.endpoint
             if (preferred != null) endpoint = preferred
         }
-        UiMessages.show("已填入剪贴板配对信息，确认后点击保存连接")
+        UiMessages.show(context.getString(R.string.connect_paste_filled))
     }
 
     val scanLauncher = rememberLauncherForActivityResult(
@@ -189,7 +191,7 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
             endpoint = store.endpoint
             formError = null
             connectNow()
-            UiMessages.show("配对成功，正在连接…")
+            UiMessages.show(context.getString(R.string.connect_pair_success))
             onDone()
         }
     }
@@ -218,7 +220,7 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
         }
         formError = null
         connectNow()
-        UiMessages.show("已保存配置，正在连接…")
+        UiMessages.show(context.getString(R.string.connect_saved_connecting))
         onDone()
     }
 
@@ -241,16 +243,24 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 endpoint = store.endpoint,
                 hasToken = store.deviceToken.isNotEmpty(),
                 fingerprint = store.fingerprint,
-                onCopyEndpoint = { if (store.endpoint.isNotEmpty()) copyText("路由地址", store.endpoint) },
-                onCopyFingerprint = { if (store.fingerprint.isNotEmpty()) copyText("证书指纹", store.fingerprint) },
+                onCopyEndpoint = {
+                    if (store.endpoint.isNotEmpty()) {
+                        copyText(context.getString(R.string.connect_router_address), store.endpoint)
+                    }
+                },
+                onCopyFingerprint = {
+                    if (store.fingerprint.isNotEmpty()) {
+                        copyText(context.getString(R.string.connect_cert_fingerprint), store.fingerprint)
+                    }
+                },
                 onStart = { connectNow() },
                 onReconnect = {
                     connectNow()
-                    UiMessages.show("正在重新连接路由端…")
+                    UiMessages.show(context.getString(R.string.connect_reconnecting))
                 },
                 onStop = {
                     WorkerService.stop(context)
-                    UiMessages.show("已断开连接并停止服务")
+                    UiMessages.show(context.getString(R.string.connect_disconnected))
                 },
             )
 
@@ -268,8 +278,8 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
 
         // LAN Auto-Discovery Section (immediately visible without scrolling past manual inputs)
         SectionCard(
-            title = "局域网路由发现",
-            subtitle = "自动扫描同一 Wi-Fi 下的 PC 控制台",
+            title = stringResource(R.string.connect_discovery_title),
+            subtitle = stringResource(R.string.connect_discovery_subtitle),
             icon = Icons.Filled.Wifi,
             trailing = {
                 if (discovery.searching) {
@@ -279,13 +289,13 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                             strokeWidth = 2.dp,
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("停止")
+                        Text(stringResource(R.string.common_stop))
                     }
                 } else {
                     TextButton(onClick = { viewModel.startDiscovery() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("重新扫描")
+                        Text(stringResource(R.string.connect_rescan))
                     }
                 }
             },
@@ -293,9 +303,9 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
             if (discovery.candidates.isEmpty()) {
                 Text(
                     if (discovery.searching) {
-                        "正在通过 mDNS 与 UDP 广播搜索路由端…"
+                        stringResource(R.string.connect_discovery_searching)
                     } else {
-                        "暂未发现路由端。请确认手机与 PC 处于同一局域网，且 PC 端已启动。"
+                        stringResource(R.string.connect_discovery_empty)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -350,17 +360,19 @@ fun ConnectScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                                             store.pairingViaDiscovery = true
                                             store.pairRequest = true
                                             connectNow()
-                                            UiMessages.show("已发起配对请求，请在 PC 控制台点击确认…")
+                                            UiMessages.show(context.getString(R.string.connect_pair_requested))
                                         }
                                     }
                                     identityKnown && !matched -> {
                                         manualExpanded = true
-                                        UiMessages.show("已填入新路由地址，请扫码或粘贴新路由的配对信息")
+                                        UiMessages.show(context.getString(R.string.connect_new_router_filled))
                                     }
                                     else -> {
                                         store.endpoint = candidate.endpoint
                                         connectNow()
-                                        UiMessages.show("正在连接 ${candidate.name}…")
+                                        UiMessages.show(
+                                            context.getString(R.string.connect_connecting_named, candidate.name),
+                                        )
                                     }
                                 }
                             },
@@ -425,9 +437,9 @@ private fun QrPairingHeroCard(
                 ) {
                     LeadingIcon(Icons.Filled.QrCodeScanner, boxSize = 52.dp, tone = Tone.Brand)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("扫码一键配对", style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.connect_scan_pair_title), style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "对准 PC 控制台「设备」页二维码，自动完成地址、令牌与 TLS 证书绑定。",
+                            stringResource(R.string.connect_scan_pair_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -445,7 +457,7 @@ private fun QrPairingHeroCard(
                 ) {
                     Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("启动相机扫描二维码", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.connect_scan_qr_button), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
                     onClick = onPaste,
@@ -454,7 +466,7 @@ private fun QrPairingHeroCard(
                 ) {
                     Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("从剪贴板粘贴配对链接")
+                    Text(stringResource(R.string.connect_paste_pair_link))
                 }
             }
         }
@@ -477,7 +489,7 @@ private fun QuickRepairActionsRow(
         ) {
             Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("扫码重新配对")
+            Text(stringResource(R.string.connect_rescan_pair))
         }
         OutlinedButton(
             onClick = onPaste,
@@ -486,7 +498,7 @@ private fun QuickRepairActionsRow(
         ) {
             Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(6.dp))
-            Text("粘贴配对链接")
+            Text(stringResource(R.string.connect_paste_link))
         }
     }
 }
@@ -508,14 +520,14 @@ private fun ConnectionCard(
 ) {
     var confirmStop by remember { mutableStateOf(false) }
     val statusBadge = when {
-        status.online -> "已连接" to Tone.Ok
-        status.serviceRunning -> "连接中…" to Tone.Warn
-        paired -> "服务未运行" to Tone.Neutral
-        else -> "未配对" to Tone.Neutral
+        status.online -> stringResource(R.string.common_connected) to Tone.Ok
+        status.serviceRunning -> stringResource(R.string.common_connecting) to Tone.Warn
+        paired -> stringResource(R.string.connect_service_not_running) to Tone.Neutral
+        else -> stringResource(R.string.common_unpaired) to Tone.Neutral
     }
 
     SectionCard(
-        title = "当前路由连接",
+        title = stringResource(R.string.connect_current_connection),
         icon = Icons.Filled.Hub,
         iconTone = statusBadge.second,
         highlighted = status.online,
@@ -523,22 +535,26 @@ private fun ConnectionCard(
             StatusChip(statusBadge.first, statusBadge.second, withDot = true)
         },
     ) {
-        InfoRow("路由端名称", routerName.ifEmpty { "Bicycle Router" })
+        InfoRow(stringResource(R.string.connect_router_name), routerName.ifEmpty { "Bicycle Router" })
         InfoRow(
-            label = "gRPC 地址",
-            value = endpoint.ifEmpty { "未配置" },
+            label = stringResource(R.string.connect_grpc_address),
+            value = endpoint.ifEmpty { stringResource(R.string.common_not_set) },
             mono = endpoint.isNotEmpty(),
             onCopy = if (endpoint.isNotEmpty()) onCopyEndpoint else null,
         )
         if (paired) {
             InfoRow(
-                "鉴权凭据",
-                if (hasToken) "长期设备令牌 (Device Token)" else "一次性配对密钥",
+                stringResource(R.string.connect_auth_credentials),
+                if (hasToken) {
+                    stringResource(R.string.connect_device_token)
+                } else {
+                    stringResource(R.string.connect_pairing_key_once)
+                },
             )
         }
         if (fingerprint.isNotEmpty()) {
             InfoRow(
-                label = "TLS 证书指纹",
+                label = stringResource(R.string.connect_tls_fingerprint),
                 value = fingerprint.take(22) + "…",
                 mono = true,
                 onCopy = onCopyFingerprint,
@@ -565,7 +581,7 @@ private fun ConnectionCard(
                             tint = MaterialTheme.colorScheme.error,
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("断开服务")
+                        Text(stringResource(R.string.connect_disconnect_service))
                     }
                     Button(
                         onClick = onReconnect,
@@ -574,7 +590,7 @@ private fun ConnectionCard(
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("立即重连")
+                        Text(stringResource(R.string.connect_reconnect_now))
                     }
                 }
                 paired -> Button(
@@ -584,7 +600,7 @@ private fun ConnectionCard(
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("启动连接")
+                    Text(stringResource(R.string.connect_start_connection))
                 }
             }
         }
@@ -592,9 +608,9 @@ private fun ConnectionCard(
 
     if (confirmStop) {
         ConfirmDialog(
-            title = "断开路由连接？",
-            text = "正在进行的生成会中断，手机将下线并不再接受 PC 的推理请求，直到重新启动服务。",
-            confirmLabel = "断开",
+            title = stringResource(R.string.connect_disconnect_confirm_title),
+            text = stringResource(R.string.connect_disconnect_confirm_message),
+            confirmLabel = stringResource(R.string.connect_disconnect_confirm_action),
             destructive = true,
             onConfirm = {
                 confirmStop = false
@@ -639,16 +655,18 @@ private fun ManualConnectCard(
             ) {
                 LeadingIcon(Icons.Filled.Edit, boxSize = 34.dp, tone = Tone.Neutral)
                 Column(Modifier.weight(1f)) {
-                    Text("手动配置地址与凭据", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.connect_manual_title), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "适用于无界面服务器部署或跨网段直连",
+                        stringResource(R.string.connect_manual_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Icon(
                     if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "收起" else "展开",
+                    contentDescription = stringResource(
+                        if (expanded) R.string.common_collapse else R.string.common_expand,
+                    ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -663,7 +681,7 @@ private fun ManualConnectCard(
                     OutlinedTextField(
                         value = endpoint,
                         onValueChange = onEndpointChange,
-                        label = { Text("路由端地址") },
+                        label = { Text(stringResource(R.string.connect_router_address_field)) },
                         placeholder = { Text("http://192.168.1.10:8444") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -676,10 +694,10 @@ private fun ManualConnectCard(
                     OutlinedTextField(
                         value = payload,
                         onValueChange = onPayloadChange,
-                        label = { Text("配对信息 / Token") },
-                        placeholder = { Text("bicycle://pair?payload=… 或 pairing.json token") },
+                        label = { Text(stringResource(R.string.connect_pairing_info_label)) },
+                        placeholder = { Text(stringResource(R.string.connect_pairing_info_placeholder)) },
                         supportingText = {
-                            Text("支持配对链接、二维码 JSON 或无界面路由端的 pairing token")
+                            Text(stringResource(R.string.connect_pairing_info_help))
                         },
                         minLines = 2,
                         maxLines = 5,
@@ -688,11 +706,17 @@ private fun ManualConnectCard(
                         trailingIcon = {
                             Row {
                                 IconButton(onClick = onPaste) {
-                                    Icon(Icons.Filled.ContentPaste, contentDescription = "粘贴配对信息")
+                                    Icon(
+                                        Icons.Filled.ContentPaste,
+                                        contentDescription = stringResource(R.string.connect_paste_pairing_info),
+                                    )
                                 }
                                 if (payload.isNotEmpty()) {
                                     IconButton(onClick = { onPayloadChange("") }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "清除配对信息")
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = stringResource(R.string.connect_clear_pairing_info),
+                                        )
                                     }
                                 }
                             }
@@ -702,9 +726,11 @@ private fun ManualConnectCard(
                     OutlinedTextField(
                         value = name,
                         onValueChange = onNameChange,
-                        label = { Text("本机显示名称") },
+                        label = { Text(stringResource(R.string.connect_device_name_label)) },
                         singleLine = true,
-                        supportingText = { Text("留空则使用默认机型：${DeviceInfo.defaultName()}") },
+                        supportingText = {
+                            Text(stringResource(R.string.connect_device_name_help, DeviceInfo.defaultName()))
+                        },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { onSave() }),
                         shape = RoundedCornerShape(12.dp),
@@ -723,7 +749,11 @@ private fun ManualConnectCard(
                         modifier = Modifier.fillMaxWidth().height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(if (paired) "保存并重新连接" else "保存并启动服务")
+                        Text(
+                            stringResource(
+                                if (paired) R.string.connect_save_reconnect else R.string.connect_save_start,
+                            ),
+                        )
                     }
                 }
             }
@@ -777,7 +807,7 @@ private fun CandidateRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (current) StatusChip("当前", Tone.Brand)
+                    if (current) StatusChip(stringResource(R.string.connect_current), Tone.Brand)
                 }
                 Text(
                     candidate.endpoint +
@@ -789,12 +819,14 @@ private fun CandidateRow(
                 )
                 Text(
                     when {
-                        protocolMismatch ->
-                            "协议版本 v${candidate.protocolVersion} 不一致 · 请升级两端"
-                        matched && current -> "已信任路由 · 当前使用地址"
-                        matched -> "已信任路由 · 可直接切换地址"
-                        paired -> "与已保存身份不同"
-                        else -> "可请求 PC 控制台一键确认配对"
+                        protocolMismatch -> stringResource(
+                            R.string.connect_protocol_mismatch,
+                            candidate.protocolVersion,
+                        )
+                        matched && current -> stringResource(R.string.connect_trusted_current)
+                        matched -> stringResource(R.string.connect_trusted_switch)
+                        paired -> stringResource(R.string.connect_identity_differs)
+                        else -> stringResource(R.string.connect_request_pair_hint)
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = when {
@@ -805,10 +837,12 @@ private fun CandidateRow(
                 )
             }
             val (label, enabled) = when {
-                protocolMismatch -> "版本不符" to false
-                !paired -> "请求配对" to true
-                matched -> (if (current && online) "已连接" else "连接") to !(current && online)
-                else -> "填入" to true
+                protocolMismatch -> stringResource(R.string.connect_version_mismatch) to false
+                !paired -> stringResource(R.string.connect_request_pair) to true
+                matched -> stringResource(
+                    if (current && online) R.string.common_connected else R.string.connect_connect,
+                ) to !(current && online)
+                else -> stringResource(R.string.connect_fill_in) to true
             }
             FilledTonalButton(
                 onClick = onUse,

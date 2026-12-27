@@ -9,12 +9,12 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import dev.bicycle.app.R
 import dev.bicycle.app.core.EnginePrefs
 import dev.bicycle.app.state.AppLog
 import dev.bicycle.app.state.ModelCatalog
 import dev.bicycle.app.state.WorkerState
 import org.json.JSONObject
-import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -63,7 +63,6 @@ class LlmBridge(context: Context) {
         var connected: Boolean = false
             private set
 
-        private const val TAG = "模型"
         private const val CONNECT_TIMEOUT_MS = 5_000L
         private const val EVENT_QUEUE_CAPACITY = 4096
         private const val REBIND_MIN_MS = 1_000L
@@ -71,6 +70,7 @@ class LlmBridge(context: Context) {
     }
 
     private val app = context.applicationContext
+    private val tag = app.getString(R.string.log_tag_model)
     private val lock = Object()
     private var service: ILlmService? = null
     private val queues = ConcurrentHashMap<Long, LinkedBlockingQueue<String>>()
@@ -124,20 +124,32 @@ class LlmBridge(context: Context) {
         } catch (err: TimeoutException) {
             future.cancel(true)
             if (restartOnTimeout) onCallTimeout(method, target, timeoutMs)
-            throw IllegalStateException(":llm $method 调用超时（${timeoutMs}ms）", err)
+            throw IllegalStateException(
+                app.getString(R.string.worker_llm_call_timeout, method, timeoutMs),
+                err,
+            )
         } catch (err: ExecutionException) {
             val cause = err.cause
             if (cause is Exception) throw cause
-            throw IllegalStateException(":llm $method 调用失败", cause)
+            throw IllegalStateException(
+                app.getString(R.string.worker_llm_call_failed, method),
+                cause,
+            )
         } catch (err: InterruptedException) {
             future.cancel(true)
             Thread.currentThread().interrupt()
-            throw IllegalStateException(":llm $method 调用被中断", err)
+            throw IllegalStateException(
+                app.getString(R.string.worker_llm_call_interrupted, method),
+                err,
+            )
         }
     }
 
     private fun onCallTimeout(method: String, svc: ILlmService, timeoutMs: Long) {
-        AppLog.error(TAG, ":llm $method 调用超时（${timeoutMs}ms），重启推理进程绑定")
+        AppLog.error(
+            tag,
+            app.getString(R.string.worker_llm_timeout_rebind_log, method, timeoutMs),
+        )
         Thread({
             runCatching { svc.stop() }
         }, "llm-timeout-stop").apply { isDaemon = true }.start()
@@ -368,9 +380,12 @@ class LlmBridge(context: Context) {
         Thread({
             try {
                 load(model, nCtx)
-                AppLog.info(TAG, "已恢复常驻模型：$model")
+                AppLog.info(tag, app.getString(R.string.worker_llm_restore_model, model))
             } catch (err: Exception) {
-                AppLog.error(TAG, "恢复常驻模型失败：${err.message ?: err}")
+                AppLog.error(
+                    tag,
+                    app.getString(R.string.worker_llm_restore_failed, err.message ?: err.toString()),
+                )
             }
         }, "model-restore").start()
     }
@@ -396,14 +411,17 @@ class LlmBridge(context: Context) {
         if (model.isEmpty()) return
         val installed = catalog.models.any { it.id == model && it.installed }
         if (!installed) {
-            AppLog.warn(TAG, "默认模型未安装，跳过预加载：$model")
+            AppLog.warn(tag, app.getString(R.string.worker_llm_default_not_installed, model))
             return
         }
         try {
             load(model, prefs.lastNCtx)
-            AppLog.info(TAG, "已预加载默认模型：$model")
+            AppLog.info(tag, app.getString(R.string.worker_llm_default_preloaded, model))
         } catch (err: Exception) {
-            AppLog.error(TAG, "预加载默认模型失败：${err.message ?: err}")
+            AppLog.error(
+                tag,
+                app.getString(R.string.worker_llm_preload_failed, err.message ?: err.toString()),
+            )
         }
     }
 
@@ -476,7 +494,7 @@ class LlmBridge(context: Context) {
         val nCtx = synchronized(this) {
             if (desiredModel == model) desiredNCtx else 0
         }.takeIf { it > 0 } ?: EnginePrefs(app).lastNCtx
-        AppLog.warn(TAG, "模型不在内存，任务到达时自动加载：$model$traceSuffix")
+        AppLog.warn(tag, app.getString(R.string.worker_llm_lazy_load, "$model$traceSuffix"))
         callWithTimeout("load", LlmBridgeTimeouts.LOAD_MS, svc) {
             it.load(model, nCtx, EnginePrefs(app).optionsJson(model))
         }
@@ -490,12 +508,21 @@ class LlmBridge(context: Context) {
         val handle = nextHandle.getAndIncrement()
         activeHandle.set(handle)
         val request = runCatching { JSONObject(requestJson) }.getOrNull()
-        val model = request?.optString("model_id").orEmpty().ifEmpty { "未知模型" }
+        val model = request?.optString("model_id").orEmpty()
+            .ifEmpty { app.getString(R.string.worker_llm_unknown_model) }
         val messages = request?.optJSONArray("messages")?.length() ?: 0
         val maxTokens = request?.optJSONObject("sampling")?.optInt("max_tokens") ?: 0
         val traceId = request?.optString("trace_id").orEmpty()
         val traceSuffix = if (traceId.isEmpty()) "" else " · trace=$traceId"
-        AppLog.info(TAG, "开始生成 · $model · $messages 条消息 · 上限 $maxTokens tokens$traceSuffix")
+        AppLog.info(
+            tag,
+            app.getString(
+                R.string.worker_llm_generate_start,
+                "$model$traceSuffix",
+                messages,
+                maxTokens,
+            ),
+        )
         WorkerState.publishGenerationStart()
         val startedAt = SystemClock.elapsedRealtime()
         // Bounded: a slow consumer applies backpressure to the :llm process.
@@ -564,17 +591,26 @@ class LlmBridge(context: Context) {
                                 future.cancel(true)
                                 onCallTimeout("generate", svc, LlmBridgeTimeouts.GENERATE_IDLE_MS)
                                 throw IllegalStateException(
-                                    ":llm generate 生成超时（${LlmBridgeTimeouts.GENERATE_IDLE_MS / 1000}s 无输出），已重启推理进程",
+                                    app.getString(
+                                        R.string.worker_llm_generate_timeout_log,
+                                        (LlmBridgeTimeouts.GENERATE_IDLE_MS / 1000).toInt(),
+                                    ),
                                 )
                             }
                         } catch (err: ExecutionException) {
                             val cause = err.cause
                             if (cause is Exception) throw cause
-                            throw IllegalStateException(":llm generate 调用失败", cause)
+                            throw IllegalStateException(
+                                app.getString(R.string.worker_llm_generate_failed),
+                                cause,
+                            )
                         } catch (err: InterruptedException) {
                             future.cancel(true)
                             Thread.currentThread().interrupt()
-                            throw IllegalStateException(":llm generate 调用被中断", err)
+                            throw IllegalStateException(
+                                app.getString(R.string.worker_llm_generate_interrupted),
+                                err,
+                            )
                         }
                     }
                     @Suppress("UNREACHABLE_CODE")
@@ -585,8 +621,12 @@ class LlmBridge(context: Context) {
             } catch (err: Exception) {
                 WorkerState.publishGenerationEnd()
                 AppLog.error(
-                    TAG,
-                    "生成失败 · $model：${err.message ?: "llm call failed"}$traceSuffix",
+                    tag,
+                    app.getString(
+                        R.string.worker_llm_generate_error,
+                        model,
+                        "${err.message ?: "llm call failed"}$traceSuffix",
+                    ),
                 )
                 emit(
                     JSONObject()
@@ -633,29 +673,29 @@ class LlmBridge(context: Context) {
                     else -> "unknown"
                 }
                 AppLog.info(
-                    TAG,
-                    String.format(
-                        Locale.US,
-                        "生成完成 · %s · 提示 %d tok + 回复 %d tok · 首字 %d ms · %.1f tok/s · 用时 %.1f s · %s%s",
+                    tag,
+                    app.getString(
+                        R.string.worker_llm_generate_stats,
                         model,
                         prompt,
                         completion,
                         ttft.toInt(),
                         tps,
                         elapsedMs / 1000.0,
-                        reason,
-                        traceSuffix,
+                        "$reason$traceSuffix",
                     ),
                 )
             }
 
             "error" -> {
                 WorkerState.publishGenerationEnd()
-                val message = event.optString("message").ifEmpty { "未知错误" }
+                val message = event.optString("message")
+                    .ifEmpty { app.getString(R.string.worker_llm_unknown_error) }
                 val code = event.optString("code")
+                val detail = if (code.isEmpty()) message else "$code: $message"
                 AppLog.error(
-                    TAG,
-                    "生成失败 · $model · ${if (code.isEmpty()) message else "$code: $message"}$traceSuffix",
+                    tag,
+                    app.getString(R.string.worker_llm_generate_failed_reason, model, "$detail$traceSuffix"),
                 )
             }
 
@@ -671,7 +711,7 @@ class LlmBridge(context: Context) {
         // Stale stop from a request that already ended: the engine is serving
         // a newer generation now, so leave it alone.
         if (activeHandle.get() != handle) return
-        AppLog.info(TAG, "停止生成")
+        AppLog.info(tag, app.getString(R.string.worker_llm_stop))
         runCatching {
             callWithTimeout("stop", LlmBridgeTimeouts.STOP_MS) { it.stop() }
         }

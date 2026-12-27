@@ -3,8 +3,8 @@ package dev.bicycle.app
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,7 +27,7 @@ import dev.bicycle.app.worker.WorkerService
  * permission gate lives in [BicycleRoot], which also runs the storage
  * migration before the shell (and its auto-start) becomes visible.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     /** 通知栏动作请求打开的目标详情路由，由主界面消费。 */
     private var pendingRoute by mutableStateOf<String?>(null)
 

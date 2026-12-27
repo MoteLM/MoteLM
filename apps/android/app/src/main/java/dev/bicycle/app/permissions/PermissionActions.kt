@@ -1,6 +1,7 @@
 package dev.bicycle.app.permissions
 
 import android.content.Context
+import dev.bicycle.app.R
 import dev.bicycle.app.ui.UiMessages
 import dev.bicycle.app.worker.WorkerService
 
@@ -88,7 +89,7 @@ object PermissionActions {
             !prefs.notificationHintShown
         ) {
             prefs.notificationHintShown = true
-            UiMessages.show("通知权限未开启，可在「设置 → 保活与权限」中手动开启")
+            UiMessages.show(context.getString(R.string.permissions_toast_notification_hint))
         }
         if (missing.isEmpty()) {
             onReady()
@@ -116,7 +117,11 @@ object PermissionActions {
     fun onAppStarted(context: Context, action: () -> Unit) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权后才能连接推理服务") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_connect),
+                )
+            },
             onReady = action,
         )
     }
@@ -124,7 +129,11 @@ object PermissionActions {
     fun startService(context: Context) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权后才能启动推理服务") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_start),
+                )
+            },
             onReady = { WorkerService.start(context) },
         )
     }
@@ -132,7 +141,11 @@ object PermissionActions {
     fun restartService(context: Context) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权后才能重启推理服务") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_restart),
+                )
+            },
             onReady = { WorkerService.restart(context) },
         )
     }
@@ -140,7 +153,11 @@ object PermissionActions {
     fun startOrRestartService(context: Context) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权后才能启动推理服务") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_start),
+                )
+            },
             onReady = {
                 if (WorkerService.running) WorkerService.restart(context) else WorkerService.start(context)
             },
@@ -150,7 +167,11 @@ object PermissionActions {
     fun switchModel(context: Context, modelId: String) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权后才能切换模型") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_switch),
+                )
+            },
             onReady = { WorkerService.switchModel(context, modelId) },
         )
     }
@@ -165,13 +186,19 @@ object PermissionActions {
     ) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权，授权成功后再开始下载模型") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_download_start),
+                )
+            },
             onReady = {
                 val ok = WorkerService.requestModelSync(context, modelId, displayName, sizeBytes)
                 if (ok) {
                     onScheduled()
                 } else {
-                    UiMessages.show("共享存储未就绪，无法开始下载模型")
+                    UiMessages.show(
+                        context.getString(R.string.permissions_toast_download_not_ready),
+                    )
                 }
             },
         )
@@ -180,7 +207,11 @@ object PermissionActions {
     fun resumeSync(context: Context, modelId: String) {
         ensureStartPermissions(
             context = context,
-            onBlocked = { UiMessages.show("需要共享存储授权后才能继续模型同步") },
+            onBlocked = {
+                UiMessages.show(
+                    context.getString(R.string.permissions_toast_storage_needed_resume),
+                )
+            },
             onReady = { WorkerService.resumeSync(context, modelId) },
         )
     }

@@ -33,10 +33,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.bicycle.app.BuildConfig
+import dev.bicycle.app.R
 import dev.bicycle.app.core.DeviceInfo
 import dev.bicycle.app.state.WorkerState
 import dev.bicycle.app.ui.UiMessages
@@ -69,8 +71,10 @@ fun AboutScreen(modifier: Modifier = Modifier) {
             if (totalRam > 0) appendLine("Total RAM: ${formatBytes(totalRam)}")
         }.trim()
         context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Bicycle 诊断信息", report))
-        UiMessages.show("已复制诊断信息")
+            ?.setPrimaryClip(
+                ClipData.newPlainText(context.getString(R.string.about_diagnostics_clip_label), report),
+            )
+        UiMessages.show(context.getString(R.string.about_diagnostics_copied))
     }
 
     Column(
@@ -107,7 +111,7 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                     StatusChip(BuildConfig.GIT_HASH.ifEmpty { "dev" }, Tone.Neutral, mono = true)
                 }
                 Text(
-                    "把手机变成局域网大模型推理节点，由 PC 路由端统一调度并对外提供 OpenAI / Anthropic 兼容服务。",
+                    stringResource(R.string.about_hero_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -115,20 +119,27 @@ fun AboutScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        SectionCard("版本与协议", icon = Icons.Filled.Info) {
-            InfoRow("应用版本", appVer, mono = true)
-            InfoRow("Git 构建号", BuildConfig.GIT_HASH.ifEmpty { "-" }, mono = true)
-            InfoRow("Rust 核心", status.version.ifEmpty { "Rust 库未加载" }, mono = true)
-            InfoRow("通信协议", "bicycle.v1 (gRPC + TLS)", mono = true)
+        SectionCard(stringResource(R.string.about_section_version_protocol), icon = Icons.Filled.Info) {
+            InfoRow(stringResource(R.string.about_app_version), appVer, mono = true)
+            InfoRow(stringResource(R.string.about_git_build), BuildConfig.GIT_HASH.ifEmpty { "-" }, mono = true)
+            InfoRow(
+                stringResource(R.string.about_rust_core),
+                status.version.ifEmpty { stringResource(R.string.about_rust_not_loaded) },
+                mono = true,
+            )
+            InfoRow(stringResource(R.string.about_protocol), "bicycle.v1 (gRPC + TLS)", mono = true)
         }
 
-        SectionCard("本机硬件规格", icon = Icons.Filled.DeveloperBoard) {
-            InfoRow("设备型号", DeviceInfo.defaultName())
-            InfoRow("Android 系统", "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            InfoRow("指令集架构", DeviceInfo.primaryAbi().ifEmpty { "-" }, mono = true)
-            InfoRow("CPU 核心数", "${DeviceInfo.cpuCores()} 核")
+        SectionCard(stringResource(R.string.about_section_hardware), icon = Icons.Filled.DeveloperBoard) {
+            InfoRow(stringResource(R.string.about_device_model), DeviceInfo.defaultName())
+            InfoRow(
+                stringResource(R.string.about_android_version),
+                "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})",
+            )
+            InfoRow(stringResource(R.string.about_abi), DeviceInfo.primaryAbi().ifEmpty { "-" }, mono = true)
+            InfoRow(stringResource(R.string.about_cpu_cores), stringResource(R.string.about_cpu_cores_value, DeviceInfo.cpuCores()))
             if (totalRam > 0) {
-                InfoRow("物理内存", formatBytes(totalRam), mono = true)
+                InfoRow(stringResource(R.string.about_ram), formatBytes(totalRam), mono = true)
             }
         }
 
@@ -139,7 +150,7 @@ fun AboutScreen(modifier: Modifier = Modifier) {
         ) {
             Icon(Icons.Filled.ContentCopy, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("复制设备与版本诊断信息")
+            Text(stringResource(R.string.about_copy_diagnostics))
         }
 
         Spacer(Modifier.height(4.dp))
