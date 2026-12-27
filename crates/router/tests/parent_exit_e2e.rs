@@ -240,7 +240,8 @@ async fn exit_on_stdin_eof_exits_cleanly_with_code_zero() {
         .await
         .unwrap();
     assert_eq!(health.status(), reqwest::StatusCode::OK);
-    assert_eq!(health.text().await.unwrap(), "ok");
+    let health_body: serde_json::Value = health.json().await.unwrap();
+    assert_eq!(health_body["status"], "ok");
 
     assert!(
         child.0.try_wait().unwrap().is_none(),
@@ -292,7 +293,8 @@ async fn parent_pid_exits_cleanly_after_helper_process_terminates() {
         .await
         .unwrap();
     assert_eq!(health.status(), reqwest::StatusCode::OK);
-    assert_eq!(health.text().await.unwrap(), "ok");
+    let health_body: serde_json::Value = health.json().await.unwrap();
+    assert_eq!(health_body["status"], "ok");
 
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
