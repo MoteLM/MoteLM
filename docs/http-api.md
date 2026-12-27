@@ -10,8 +10,9 @@
 | 前缀 | 调用方 | 凭证 | 中间件/校验 |
 |---|---|---|---|
 | `/v1/*` | 桌面/本地应用、脚本、OpenAI 客户端 | API key（`sk-bicycle-…`），或旧的单一 key | `require_api_key` 中间件 |
-| `/control/*` | 桌面 Tauri UI | 配对令牌（`pairing.json` 的 `token`） | 各 handler 调用 `authorize` |
-| `/healthz`、`/models`、`/models/*` | 手机 worker、探活 | 仓库列表与文件下载：`auth_token`、设备 token 或带 `files` 权限的 API key | `authorized` |
+| `/control/*`、`/control/v1/*` | 桌面 Tauri UI、headless 后端组件 / 桌面 Sidecar 集成 | 传入启动级 `--control-token` / `BICYCLE_CONTROL_TOKEN` / `--control-token-stdin` 时仅接受该控制令牌；未传时回退 `pairing.json` 的 `token` | 各 handler 调用 `authorize` |
+| `/healthz`、`/health`、`/v1/health` | 探活与启动校验 | 无（公开免鉴权） | — |
+| `/models`、`/models/*` | 手机 worker | 仓库列表与文件下载：`auth_token`、设备 token 或带 `files` 权限的 API key | `authorized` |
 | `/bicycle.v1.Worker/*`（gRPC，独立端口） | 手机 worker | `Hello` 中的配对 secret / 设备 token | worker link |
 
 原则：
@@ -162,12 +163,90 @@
 
 `/control/sessions` 是桌面端的富界面；`/v1/conversations` 是同一份 SQLite 历史的 OpenAI 兼容视图，两者读写同一份数据。
 
+### 2.5.1 `/control/v1`：版本化稳定控制面
+
+面向 headless 后端组件 / 桌面 Sidecar 集成的最小稳定控制面，直接复用 `/control/*` 对应 handler 与 `api::auth::authorize` 鉴权逻辑（不复制业务逻辑），同时保留原有 `/control/*` 路由不变。
+
+**鉴权规则**
+
+- 所有 `/control/v1/*` 端点要求请求头 `Authorization: Bearer <token>`。
+- 若 router 启动时传入 `--control-token`、`BICYCLE_CONTROL_TOKEN` 或 `--control-token-stdin`，仅校验该启动级控制令牌并忽略 `pairing.json` 的 `token`；未传入时回退到 `pairing.json` 的 `token`。
+- 严格维持三层鉴权隔离：`/v1/*` 的 API key（包括旧 `[api] key` 与 `api_keys.json` 创建的 key）以及设备 token 均不能访问 `/control/v1/*`（返回 401）。
+
+**端点清单**
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/control/v1/overview` | 路由身份、在线/已配对设备列表与实时状态、模型仓库快照 |
+| PATCH | `/control/v1/devices/{device_id}` | 重命名已配对设备（`{ "name": "..." }`） |
+| DELETE | `/control/v1/devices/{device_id}` | 撤销并移除已配对设备，断开在线连接 |
+| POST | `/control/v1/workers/{device_id}/load` | 指定设备加载模型（`{ "model_id": "...", "n_ctx"?: 4096 }`） |
+| POST | `/control/v1/workers/{device_id}/unload` | 指定设备卸载模型 |
+| POST | `/control/v1/workers/{device_id}/switch` | 指定设备切换模型 |
+| POST | `/control/v1/workers/{device_id}/sync` | 同步模型到手机（SSE 进度流，`text/event-stream`） |
+| PUT | `/control/v1/workers/{device_id}/sampling` | 保存路由侧按设备默认采样参数覆盖 |
+| POST | `/control/v1/workers/{device_id}/delete-model` | 删除手机上的模型 |
+| GET | `/control/v1/pairing` | 配对二维码、载荷 JSON、`bicycle://pair` 链接与当前 secret |
+| POST | `/control/v1/pairing/rotate` | 轮换配对 secret（使旧二维码失效） |
+| GET | `/control/v1/pairing/requests` | 等待审批的发现式配对请求列表 |
+| POST | `/control/v1/pairing/requests/{id}` | 审批或拒绝配对请求（`{ "approve": true \| false }`） |
+| GET | `/control/v1/downloads` | 模型下载任务列表与仓库磁盘占用 |
+| DELETE | `/control/v1/downloads` | 清理已结束的下载记录 |
+| GET | `/control/v1/downloads/events` | 模型下载进度 SSE 流（`text/event-stream`） |
+| POST | `/control/v1/downloads/{model_id}` | 启动模型下载（可选 `{ "source": "<url>" }`） |
+| POST | `/control/v1/downloads/{model_id}/cancel` | 取消进行中的模型下载 |
+| DELETE | `/control/v1/models/{model_id}` | 删除本机缓存的模型文件 |
+| POST | `/control/v1/models/{model_id}/sources/probe` | 并行探测该模型各下载源可达性 |
+
+**响应示例**
+
+- `GET /control/v1/overview`（节选）：
+
+```json
+{
+  "router": { "id": "router-id", "name": "My-PC", "protocol_version": 2 },
+  "workers": [
+    {
+      "device_id": "phone-1",
+      "name": "Pixel",
+      "online": true,
+      "active_model": "mock-model",
+      "runtime_state": "ready",
+      "paired": true
+    }
+  ],
+  "models": [
+    { "id": "mock-model", "display_name": "Mock Model", "downloaded": true }
+  ]
+}
+```
+
+- `GET /control/v1/downloads/events`（SSE 帧）：
+
+```text
+data: {"model_id":"download-model","state":"done","source":"/path/to/download.gguf","received_bytes":4096,"total_bytes":4096,"error":null,"updated_at_unix":1766000000}
+```
+
+- `POST /control/v1/workers/{device_id}/sync`（SSE 帧）：
+
+```text
+data: {"model_id":"mock-model","phase":"done","received_bytes":128000,"total_bytes":128000,"error":"","evicted_models":[],"url":"..."}
+```
+
+> 桌面端专用辅助路由（`/control/logs`、`/control/sessions*`、`/control/api-keys*`、`/control/kb/*`、`/control/workspace*`、`/control/agents*`）仅保留在 `/control/*` 下，不进入 `/control/v1/*`。
+
 ### 2.6 公开面
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/healthz` | 存活探针，返回 `ok` |
+| GET | `/healthz` | 公开免鉴权健康探针，返回 HTTP 200 结构化 JSON（含版本与 worker 协议版本），供 headless 后端组件 / 桌面 Sidecar 集成启动探活与兼容性校验 |
 | GET | `/health`、`/v1/health` | llama-server 风格健康探针（公开，无 API key），返回 `{"status": "ok"}` |
+
+`GET /healthz` 响应示例（`version` 取自 `bicycle-router` 包版本 `env!("CARGO_PKG_VERSION")`，`protocol_version` 直接引用 `bicycle_protocol::PROTOCOL_VERSION`）：
+
+```json
+{"status":"ok","version":"0.1.0","protocol_version":2}
+```
 | GET | `/models` | 模型仓库 JSON 列表（manifest 字段 + `downloaded`、`download_path`、`remote_sources`、`download_state`、`download_error`、`pc_received_bytes`），手机可直接浏览仓库 |
 | GET | `/models/{id}/{file}` | 模型文件下载，支持单段 `Range`（断点续传） |
 | GET | `/model-logos/{id}` | 模型的 logo：本地图片文件，或内置的系列标记 SVG（公开，供 `<img>` 直接加载） |
@@ -258,7 +337,7 @@ timeout_secs = 300               # 连接/首包超时（秒）；SSE 流式正�
 
 **鉴权与错误形状**
 
-- 公开（不校验 API key）：`GET /health`、`GET /v1/health`（返回 `{"status":"ok"}`），以及原有的 `GET /healthz`。
+- 公开（不校验 API key）：`GET /health`、`GET /v1/health`（返回 `{"status":"ok"}`），以及返回结构化版本/协议信息的 `GET /healthz`（`{"status":"ok","version":"...","protocol_version":2}`）。
 - 其余 llama-server 风格端点均要求 `require_api_key`（`SCOPE_INFERENCE`），支持 `Authorization: Bearer <key>` 及 `[api] key` / `auth_token`。
 - 原生端点的参数错误与不支持能力返回 llama-server 原生错误信封（而非 OpenAI `code` 字符串形式）：
 

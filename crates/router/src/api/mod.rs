@@ -37,8 +37,8 @@ use crate::state::AppState;
 
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
-/// Build the full axum router: `/v1` (API key), `/control` (pairing token) and
-/// public model file routes.
+/// Build the full axum router: `/v1` (API key), `/control` and `/control/v1`
+/// (control token or pairing token) and public routes.
 pub fn build_router(state: AppState) -> Router {
     let cors = cors_layer(&state.config.api);
     let body_limit = state.config.api.max_body_mb.saturating_mul(1024 * 1024);
