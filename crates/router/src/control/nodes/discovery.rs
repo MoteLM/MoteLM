@@ -264,13 +264,26 @@ pub fn advertise_host(config: &crate::config::RouterConfig) -> String {
     if let Some(host) = &config.advertise_host {
         return host.clone();
     }
-    if config.bind != "0.0.0.0"
-        && config.bind != "::"
-        && let Ok(ip) = config.bind.parse::<std::net::IpAddr>()
-    {
+    if let Some(ip) = concrete_bind_ip(&config.bind) {
+        // Pairing stores this as a bare host/IP. Phones later dial it with
+        // `TcpStream` / TLS `ServerName`, which reject bracketed IPv6.
         return ip.to_string();
     }
     auto_host().unwrap_or_else(|| "127.0.0.1".to_owned())
+}
+
+/// Concrete listen IP from `config.bind`. Unspecified addresses (`0.0.0.0`,
+/// `::`, `[::]`) are not advertised. Accepts bracketed IPv6 (`[::1]`).
+fn concrete_bind_ip(bind: &str) -> Option<IpAddr> {
+    let bind = bind.trim();
+    if bind == "0.0.0.0" || bind == "::" || bind == "[::]" {
+        return None;
+    }
+    let host = bind
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(bind);
+    host.parse().ok()
 }
 
 /// Default-route local IP chosen by the OS routing table.
@@ -426,6 +439,14 @@ mod tests {
     fn service_info_without_ip_advertises_no_address() {
         let info = service_info(&identity(), 8444, None).unwrap();
         assert!(info.get_addresses().is_empty());
+    }
+
+    #[test]
+    fn advertise_host_uses_bracketed_ipv6_bind() {
+        let mut config = crate::config::RouterConfig::default();
+        config.bind = "[::1]".into();
+        config.advertise_host = None;
+        assert_eq!(advertise_host(&config), "::1");
     }
 
     #[test]
