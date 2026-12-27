@@ -75,6 +75,7 @@ fn phi4_mini_tool_envelope_grammar_does_not_crash_or_drift() {
         let input = GenerateInput {
             model_id: &model_id,
             session_id: &format!("repro-{run}"),
+            trace_id: "test-trace",
             messages: &messages,
             sampling: &sampling,
             grammar: Some(&grammar),
@@ -125,6 +126,7 @@ fn phi4_mini_tool_envelope_grammar_does_not_crash_or_drift() {
         let input = GenerateInput {
             model_id: &model_id,
             session_id: &format!("repro-final-{run}"),
+            trace_id: "test-trace",
             messages: &messages,
             sampling: &sampling,
             grammar: Some(&final_grammar),

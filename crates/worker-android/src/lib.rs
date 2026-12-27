@@ -88,7 +88,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-fn init_tracing() {
+pub(crate) fn init_tracing() {
     TRACING.get_or_init(|| {
         use tracing_subscriber::{layer::SubscriberExt as _, util::SubscriberInitExt as _};
         // stdout/stderr are captured by logcat on Android; the capture layer

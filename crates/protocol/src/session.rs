@@ -49,8 +49,19 @@ impl WorkerMessage {
 impl RouterMessage {
     /// Request frame addressed to one worker.
     pub fn request(request_id: impl Into<String>, body: router_message::Body) -> Self {
+        Self::request_traced(request_id, String::new(), body)
+    }
+
+    /// Request frame with an optional end-to-end correlation id
+    /// (the originating HTTP `x-request-id`).
+    pub fn request_traced(
+        request_id: impl Into<String>,
+        trace_id: impl Into<String>,
+        body: router_message::Body,
+    ) -> Self {
         Self {
             request_id: request_id.into(),
+            trace_id: trace_id.into(),
             body: Some(body),
         }
     }
@@ -59,6 +70,7 @@ impl RouterMessage {
     pub fn session(body: router_message::Body) -> Self {
         Self {
             request_id: String::new(),
+            trace_id: String::new(),
             body: Some(body),
         }
     }
@@ -187,6 +199,21 @@ mod tests {
             }),
         );
         assert_eq!(WorkerMessage::decode(&*err.encode_to_vec()).unwrap(), err);
+    }
+
+    #[test]
+    fn traced_request_roundtrips_over_the_wire() {
+        let frame = RouterMessage::request_traced(
+            "req-2",
+            "http-trace-123",
+            router_message::Body::Ping(Ping { sent_unix_ms: 7 }),
+        );
+        assert_eq!(frame.trace_id, "http-trace-123");
+        let decoded = RouterMessage::decode(&*frame.encode_to_vec()).unwrap();
+        assert_eq!(decoded.trace_id, "http-trace-123");
+        // Older / plain frames leave trace_id empty.
+        let plain = RouterMessage::request("req-3", router_message::Body::Ping(Ping { sent_unix_ms: 8 }));
+        assert!(plain.trace_id.is_empty());
     }
 
     #[test]

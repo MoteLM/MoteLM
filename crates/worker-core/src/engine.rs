@@ -89,6 +89,8 @@ pub struct GenerateInput<'a> {
     pub model_id: &'a str,
     /// Chat session the request belongs to: KV reuse must not cross sessions.
     pub session_id: &'a str,
+    /// End-to-end correlation id carried from the HTTP request (may be empty).
+    pub trace_id: &'a str,
     pub messages: &'a [ChatMessage],
     pub sampling: &'a SamplingParams,
     pub grammar: Option<&'a str>,

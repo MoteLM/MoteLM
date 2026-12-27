@@ -59,6 +59,7 @@ fn run_case(label: &str, kv: KvCacheType, mult_turn: bool) {
             GenerateInput {
                 model_id: "qwen2.5-1.5b-instruct-q4_k_m",
                 session_id: &session,
+                trace_id: "example-trace",
                 messages: &history,
                 sampling: &sampling,
                 grammar: None,
@@ -107,6 +108,7 @@ fn run_case(label: &str, kv: KvCacheType, mult_turn: bool) {
             GenerateInput {
                 model_id: "qwen2.5-1.5b-instruct-q4_k_m",
                 session_id: "fresh-default",
+                trace_id: "example-trace",
                 messages: &msgs,
                 sampling: &sampling,
                 grammar: None,

@@ -107,6 +107,9 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_create(
             return 0;
         }
     };
+    // The `:llm` process is separate: initialize its tracing (logcat tag
+    // `BicycleRust`) so generation logs carry the propagated trace_id.
+    crate::init_tracing();
     let handle = NEXT_ENGINE.fetch_add(1, Ordering::Relaxed);
     ENGINES.lock().expect("engines poisoned").insert(
         handle,
@@ -405,9 +408,18 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_generate(
 
     let messages = wire.chat_messages();
     let sampling = wire.sampling();
+    let trace_id = wire.trace_id.clone();
+    tracing::info!(
+        trace_id = %trace_id,
+        model_id = %wire.model_id,
+        messages = wire.messages.len(),
+        max_tokens = sampling.max_tokens,
+        "llm generation started"
+    );
     let input = GenerateInput {
         model_id: &wire.model_id,
         session_id: &wire.session_id,
+        trace_id: &trace_id,
         messages: &messages,
         sampling: &sampling,
         grammar: wire.grammar(),
@@ -461,8 +473,26 @@ pub extern "system" fn Java_dev_bicycle_app_NativeEngine_generate(
         .remove(&handle);
 
     let event = match result {
-        Ok(stats) => done_event(&stats),
-        Err(err) => error_event(&err),
+        Ok(stats) => {
+            tracing::info!(
+                trace_id = %trace_id,
+                model_id = %wire.model_id,
+                prompt_tokens = stats.prompt_tokens,
+                completion_tokens = stats.completion_tokens,
+                ttft_ms = stats.ttft_ms,
+                "llm generation finished"
+            );
+            done_event(&stats)
+        }
+        Err(err) => {
+            tracing::warn!(
+                trace_id = %trace_id,
+                model_id = %wire.model_id,
+                error = %err,
+                "llm generation failed"
+            );
+            error_event(&err)
+        }
     };
     error_string(&mut env, &event)
 }

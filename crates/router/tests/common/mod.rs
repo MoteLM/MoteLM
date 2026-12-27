@@ -105,6 +105,8 @@ pub struct ScriptedEngine {
     replies: VecDeque<String>,
     fallback: String,
     prompts: Arc<StdMutex<Vec<String>>>,
+    /// Trace ids received on every generation, in order.
+    traces: Arc<StdMutex<Vec<String>>>,
     inner: MockEngine,
 }
 
@@ -115,12 +117,17 @@ impl ScriptedEngine {
             replies: replies.iter().map(|reply| (*reply).to_owned()).collect(),
             fallback,
             prompts: Arc::new(StdMutex::new(Vec::new())),
+            traces: Arc::new(StdMutex::new(Vec::new())),
             inner: MockEngine::default(),
         }
     }
 
     pub fn prompts(&self) -> Arc<StdMutex<Vec<String>>> {
         self.prompts.clone()
+    }
+
+    pub fn traces(&self) -> Arc<StdMutex<Vec<String>>> {
+        self.traces.clone()
     }
 }
 
@@ -151,6 +158,7 @@ impl Engine for ScriptedEngine {
             .collect::<Vec<_>>()
             .join("\n");
         self.prompts.lock().unwrap().push(prompt);
+        self.traces.lock().unwrap().push(input.trace_id.to_owned());
         self.inner.reply = vec![
             self.replies
                 .pop_front()
