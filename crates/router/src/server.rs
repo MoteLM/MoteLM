@@ -5,6 +5,7 @@
 //! server stops.
 
 use std::{
+    future::Future,
     net::SocketAddr,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -40,6 +41,7 @@ use crate::{
         service::SessionRuntimes,
         store::{DB_FILE, SessionStore},
     },
+    shutdown::ShutdownSignal,
     state::AppState,
 };
 
@@ -130,6 +132,78 @@ pub struct RunOptions {
     /// When set, `/control/*` accepts only this session-level token instead of
     /// the persistent token in `pairing.json`.
     pub control_token: Option<ControlToken>,
+    /// Optional shutdown signal triggering graceful teardown of the HTTP
+    /// listener, worker gRPC listener, and background tasks.
+    pub shutdown: Option<ShutdownSignal>,
+}
+
+struct BackgroundTasks {
+    worker_grpc: Option<tokio::task::JoinHandle<()>>,
+    #[cfg(feature = "local-embeddings")]
+    local_worker: Option<tokio::task::JoinHandle<()>>,
+    #[cfg(feature = "local-embeddings")]
+    warmup: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl BackgroundTasks {
+    async fn shutdown(mut self, wait_grpc: bool) {
+        #[cfg(feature = "local-embeddings")]
+        {
+            if let Some(handle) = self.warmup.take() {
+                handle.abort();
+                let _ = handle.await;
+            }
+            if let Some(handle) = self.local_worker.take() {
+                handle.abort();
+                let _ = handle.await;
+            }
+        }
+        if let Some(mut handle) = self.worker_grpc.take() {
+            if wait_grpc {
+                let abort = handle.abort_handle();
+                if tokio::time::timeout(Duration::from_secs(2), &mut handle)
+                    .await
+                    .is_err()
+                {
+                    tracing::debug!("worker gRPC shutdown timed out; aborting");
+                    abort.abort();
+                    let _ = handle.await;
+                }
+            } else {
+                handle.abort();
+                let _ = handle.await;
+            }
+        }
+    }
+}
+
+impl Drop for BackgroundTasks {
+    fn drop(&mut self) {
+        #[cfg(feature = "local-embeddings")]
+        {
+            if let Some(handle) = self.warmup.take() {
+                handle.abort();
+            }
+            if let Some(handle) = self.local_worker.take() {
+                handle.abort();
+            }
+        }
+        if let Some(handle) = self.worker_grpc.take() {
+            handle.abort();
+        }
+    }
+}
+
+async fn wait_for_shutdown(signal: Option<ShutdownSignal>, log_reason: bool) {
+    match signal {
+        Some(signal) => {
+            let reason = signal.wait().await;
+            if log_reason {
+                tracing::info!(%reason, "shutting down router");
+            }
+        }
+        None => std::future::pending::<()>().await,
+    }
 }
 
 /// Start every router service. Runs until the HTTP listener fails.
@@ -316,8 +390,10 @@ where
         );
     let workers = worker_link.connections.clone();
     let worker_server = worker_link.into_server();
+    let shutdown = options.shutdown;
+    let grpc_shutdown = shutdown.clone();
     let tls_identity = config.tls.then_some(tls_identity);
-    tokio::spawn(async move {
+    let worker_grpc_task = tokio::spawn(async move {
         tracing::info!(%worker_addr, tls = tls_identity.is_some(), "worker link listening (grpc)");
         let mut builder = tonic::transport::Server::builder();
         if let Some(identity) = &tls_identity {
@@ -334,7 +410,10 @@ where
         }
         if let Err(err) = builder
             .add_service(worker_server)
-            .serve_with_incoming(TcpNodelayIncoming::new(worker_listener))
+            .serve_with_incoming_shutdown(
+                TcpNodelayIncoming::new(worker_listener),
+                wait_for_shutdown(grpc_shutdown, false),
+            )
             .await
         {
             tracing::error!(%err, "worker link stopped");
@@ -345,8 +424,8 @@ where
     // embeddings run locally by default so building a knowledge base never
     // depends on a phone being online.
     #[cfg(feature = "local-embeddings")]
-    if config.local_worker.enabled && config.kb.local_embedding {
-        crate::control::nodes::local_worker::spawn_embedding_node(
+    let local_worker_task = if config.local_worker.enabled && config.kb.local_embedding {
+        let handle = crate::control::nodes::local_worker::spawn_embedding_node(
             &config,
             &registry,
             repo.clone(),
@@ -358,7 +437,10 @@ where
             model = %config.kb.embedding_model,
             "local PC embedding node started"
         );
-    }
+        Some(handle)
+    } else {
+        None
+    };
 
     if options.control_token.is_some() {
         tracing::info!("launch-level control token configured for /control/*");
@@ -382,9 +464,9 @@ where
     // once it is online and the GGUF is present, so the first document upload
     // does not pay cold model-load latency. Best-effort: never blocks startup.
     #[cfg(feature = "local-embeddings")]
-    if state.config.local_worker.enabled && state.config.kb.local_embedding {
+    let warmup_task = if state.config.local_worker.enabled && state.config.kb.local_embedding {
         let warm_state = state.clone();
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             let model_id = warm_state
                 .repo
                 .preferred_embedding_model(Some(&warm_state.config.kb.embedding_model))
@@ -448,10 +530,26 @@ where
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
-        });
-    }
+        }))
+    } else {
+        None
+    };
+
+    let background_tasks = BackgroundTasks {
+        worker_grpc: Some(worker_grpc_task),
+        #[cfg(feature = "local-embeddings")]
+        local_worker: local_worker_task,
+        #[cfg(feature = "local-embeddings")]
+        warmup: warmup_task,
+    };
 
     let app = build_router(state);
+
+    if let Some(reason) = shutdown.as_ref().and_then(ShutdownSignal::reason) {
+        tracing::info!(%reason, "shutdown requested before server became ready");
+        background_tasks.shutdown(true).await;
+        return Ok(());
+    }
 
     tracing::info!(
         addr = %http_addr,
@@ -462,7 +560,15 @@ where
         http: http_addr,
         worker: worker_addr,
     })?;
-    serve_http(app, http_listener, http_tls_identity).await
+    let result = serve_http_with_shutdown(
+        app,
+        http_listener,
+        http_tls_identity,
+        wait_for_shutdown(shutdown, true),
+    )
+    .await;
+    background_tasks.shutdown(result.is_ok()).await;
+    result
 }
 
 /// Serve the HTTP API on `listener`, over TLS when an identity is given.
@@ -474,18 +580,45 @@ pub async fn serve_http(
     listener: tokio::net::TcpListener,
     tls: Option<TlsIdentity>,
 ) -> anyhow::Result<()> {
+    serve_http_with_shutdown(app, listener, tls, std::future::pending()).await
+}
+
+/// Serve the HTTP API on `listener` until `shutdown` resolves.
+///
+/// Plain HTTP delegates directly to `axum::serve(...).with_graceful_shutdown`.
+/// TLS stops accepting new connections when `shutdown` completes and waits
+/// briefly for active connections to finish before aborting them.
+pub async fn serve_http_with_shutdown<F>(
+    app: axum::Router,
+    listener: tokio::net::TcpListener,
+    tls: Option<TlsIdentity>,
+    shutdown: F,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let Some(identity) = tls else {
-        axum::serve(listener, app).await.context("serve")?;
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await
+            .context("serve")?;
         return Ok(());
     };
     let acceptor = TlsAcceptor::from(std::sync::Arc::new(
         identity.http_server_config().context("HTTP TLS config")?,
     ));
+    let mut connections = tokio::task::JoinSet::new();
+    tokio::pin!(shutdown);
     loop {
-        let (stream, peer) = listener.accept().await.context("accept")?;
+        while connections.try_join_next().is_some() {}
+        let (stream, peer) = tokio::select! {
+            biased;
+            () = &mut shutdown => break,
+            accepted = listener.accept() => accepted.context("accept")?,
+        };
         let acceptor = acceptor.clone();
         let app = app.clone();
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let Ok(stream) = acceptor.accept(stream).await else {
                 return;
             };
@@ -498,6 +631,17 @@ pub async fn serve_http(
             }
         });
     }
+    drop(listener);
+    if tokio::time::timeout(Duration::from_secs(5), async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        tracing::debug!("HTTP TLS graceful shutdown timed out; aborting active connections");
+        connections.abort_all();
+    }
+    Ok(())
 }
 
 #[cfg(test)]

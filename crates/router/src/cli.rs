@@ -74,6 +74,18 @@ pub struct Cli {
     #[arg(long, conflicts_with = "control_token")]
     pub control_token_stdin: bool,
 
+    /// Exit gracefully when standard input reaches EOF. Useful when launched
+    /// as a desktop Sidecar so the router terminates when the host exits.
+    /// When combined with `--control-token-stdin`, the first line is read as
+    /// the token and stdin is then monitored until EOF.
+    #[arg(long)]
+    pub exit_on_stdin_eof: bool,
+
+    /// Exit gracefully when the specified parent process ID is no longer alive
+    /// (must be greater than 0).
+    #[arg(long, value_name = "pid", value_parser = parse_parent_pid)]
+    pub parent_pid: Option<u32>,
+
     /// Optional config file path. Defaults to `<data-dir>/config.toml` when
     /// `--data-dir` is set, otherwise the process default config path.
     #[arg(value_name = "config_path")]
@@ -90,6 +102,8 @@ impl fmt::Debug for Cli {
                 &self.control_token.as_ref().map(|_| "<redacted>"),
             )
             .field("control_token_stdin", &self.control_token_stdin)
+            .field("exit_on_stdin_eof", &self.exit_on_stdin_eof)
+            .field("parent_pid", &self.parent_pid)
             .field("config_path", &self.config_path)
             .finish()
     }
@@ -191,6 +205,16 @@ fn format_bind_ip(ip: IpAddr) -> String {
         IpAddr::V4(v4) => v4.to_string(),
         IpAddr::V6(v6) => format!("[{v6}]"),
     }
+}
+
+fn parse_parent_pid(raw: &str) -> Result<u32, String> {
+    let pid: u32 = raw
+        .parse()
+        .map_err(|_| format!("invalid parent PID '{raw}': expected a positive integer"))?;
+    if pid == 0 {
+        return Err("parent PID must be greater than 0".to_owned());
+    }
+    Ok(pid)
 }
 
 #[cfg(test)]
@@ -419,6 +443,8 @@ mod tests {
             data_dir: None,
             control_token: Some(secret.into()),
             control_token_stdin: true,
+            exit_on_stdin_eof: false,
+            parent_pid: None,
             config_path: None,
         };
         let err = direct
@@ -565,5 +591,60 @@ mod tests {
         assert_eq!(config.repo.path, dir.join("repo"));
         assert_eq!(config.log.dir, dir.join("logs"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shutdown_flags_default_to_disabled() {
+        let cli = parse(&["bicycle-router"]);
+        assert!(!cli.exit_on_stdin_eof);
+        assert_eq!(cli.parent_pid, None);
+    }
+
+    #[test]
+    fn exit_on_stdin_eof_and_parent_pid_parse_valid_values() {
+        let cli = parse(&["bicycle-router", "--exit-on-stdin-eof"]);
+        assert!(cli.exit_on_stdin_eof);
+        assert_eq!(cli.parent_pid, None);
+
+        let separate = parse(&["bicycle-router", "--parent-pid", "12345"]);
+        assert_eq!(separate.parent_pid, Some(12345));
+
+        let equals = parse(&["bicycle-router", "--parent-pid=12345"]);
+        assert_eq!(equals.parent_pid, Some(12345));
+    }
+
+    #[test]
+    fn invalid_parent_pid_values_are_usage_errors() {
+        for args in [
+            ["bicycle-router", "--parent-pid", "0"].as_slice(),
+            ["bicycle-router", "--parent-pid=0"].as_slice(),
+            ["bicycle-router", "--parent-pid", "-1"].as_slice(),
+            ["bicycle-router", "--parent-pid", "abc"].as_slice(),
+            ["bicycle-router", "--parent-pid"].as_slice(),
+        ] {
+            let err = Cli::try_parse_from(args).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{args:?} should exit 2: {err}");
+            assert!(err.use_stderr(), "{args:?} should print to stderr");
+        }
+    }
+
+    #[test]
+    fn control_token_stdin_combines_with_exit_on_stdin_eof_and_parent_pid() {
+        let cli = parse(&[
+            "bicycle-router",
+            "--control-token-stdin",
+            "--exit-on-stdin-eof",
+            "--parent-pid",
+            "42",
+        ]);
+        assert!(cli.control_token_stdin);
+        assert!(cli.exit_on_stdin_eof);
+        assert_eq!(cli.parent_pid, Some(42));
+
+        let token = cli
+            .resolve_control_token_from(Ok(None), std::io::Cursor::new("combo-secret\n"))
+            .unwrap()
+            .expect("token");
+        assert!(token.matches("combo-secret"));
     }
 }

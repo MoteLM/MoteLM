@@ -24,5 +24,6 @@ pub mod logging;
 pub(crate) mod logos;
 pub(crate) mod private_file;
 pub mod server;
+pub mod shutdown;
 pub mod state;
 pub mod workspace;

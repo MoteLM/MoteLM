@@ -544,6 +544,7 @@ dependencies = [
  "hex",
  "hyper-util",
  "if-addrs 0.16.0",
+ "libc",
  "mdns-sd",
  "minijinja",
  "qrcodegen",
