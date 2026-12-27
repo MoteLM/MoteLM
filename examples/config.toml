@@ -56,8 +56,8 @@ local_embedding = true                 # 在 PC 本地启动专用嵌入节点�
 # key = "sk-..."         # 旧式单一 key，仍兼容；新 key 建议在控制台「API 密钥」页创建
 max_body_mb = 16
 default_max_tokens = 4096
-ttft_timeout_secs = 60    # 等待首帧的最长时间
-token_timeout_secs = 30   # 两帧之间的最大间隔
+ttft_timeout_secs = 1800  # 等待 prefill 与首个 token 的最长时间（手机小模型较慢，默认 30 分钟）
+token_timeout_secs = 300  # 两个 token 之间的最大间隔（默认 5 分钟）
 
 [api.sampling]
 temperature = 0.8
@@ -82,7 +82,7 @@ max_files = 7            # 保留最近 7 个文件，0 表示全部保留
 # enabled = true
 # classifier_model = "qwen2.5-0.5b-instruct-q4_k_m"  # 留空 = 只用关键词启发式
 # classifier_max_tokens = 8
-# classifier_timeout_secs = 5
+# classifier_timeout_secs = 300
 # default_model = "qwen2.5-7b-instruct-q4_k_m"       # 没有规则命中时使用
 #
 # [[routing.rules]]

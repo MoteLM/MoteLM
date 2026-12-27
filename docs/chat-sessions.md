@@ -190,8 +190,8 @@ default_ctx = 8192
 switch_busy_policy = "drain"
 
 [api]
-ttft_timeout_secs = 60
-token_timeout_secs = 30
+ttft_timeout_secs = 1800
+token_timeout_secs = 300
 default_max_tokens = 512
 ```
 

@@ -1600,7 +1600,8 @@ async fn stored_response_sse(
 
         // Poll until a terminal status is stored (fast path: already terminal).
         let terminal = {
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+            // Slow phone workers can take many minutes to finish the turn.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3600);
             loop {
                 match store.get_stored_response(&id).await {
                     Ok(Some(record))

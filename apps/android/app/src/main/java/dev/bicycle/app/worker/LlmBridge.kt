@@ -29,10 +29,16 @@ internal object LlmBridgeTimeouts {
     const val QUERY_MS = 5_000L
     const val STOP_MS = 10_000L
     const val UNLOAD_MS = 15_000L
-    const val LOAD_MS = 300_000L
-    const val CALIBRATE_MS = 180_000L
-    const val WARMUP_MS = 180_000L
-    const val GENERATE_IDLE_MS = 300_000L
+
+    // Phone-hosted small models can be very slow: loading a multi-GB GGUF,
+    // prefill with a long prompt, or a slow decode step may take minutes.
+    // LOAD_MS / GENERATE_IDLE_MS sit one step above the router's 30-minute
+    // model-switch / TTFT budget so the router decides first and reports a
+    // clean error instead of this layer killing a still-working :llm process.
+    const val LOAD_MS = 2_400_000L
+    const val CALIBRATE_MS = 600_000L
+    const val WARMUP_MS = 600_000L
+    const val GENERATE_IDLE_MS = 2_400_000L
     const val GENERATE_POLL_MS = 1_000L
 
     fun idleExpired(
@@ -99,11 +105,16 @@ class LlmBridge(context: Context) {
     /** Backoff for rebinding after the `:llm` process died. */
     private var rebindDelayMs = REBIND_MIN_MS
 
-    /** 在同一线程池里执行同步 Binder 调用，等待超时后回收并重启 `:llm` 绑定。 */
+    /**
+     * 在同一线程池里执行同步 Binder 调用。耗时操作（load / generate）超时会
+     * 回收并重启 `:llm` 绑定；只读状态查询传 `restartOnTimeout = false`，超时
+     * 只抛错而不打断正在进行的推理。
+     */
     private fun <T> callWithTimeout(
         method: String,
         timeoutMs: Long,
         svc: ILlmService? = null,
+        restartOnTimeout: Boolean = true,
         block: (ILlmService) -> T,
     ): T {
         val target = svc ?: awaitService()
@@ -112,7 +123,7 @@ class LlmBridge(context: Context) {
             future.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (err: TimeoutException) {
             future.cancel(true)
-            onCallTimeout(method, target, timeoutMs)
+            if (restartOnTimeout) onCallTimeout(method, target, timeoutMs)
             throw IllegalStateException(":llm $method 调用超时（${timeoutMs}ms）", err)
         } catch (err: ExecutionException) {
             val cause = err.cause
@@ -293,7 +304,12 @@ class LlmBridge(context: Context) {
         // the model: adopt it instead of paying a full reload.
         if (overrides == null &&
             runCatching {
-                callWithTimeout("activeModel", LlmBridgeTimeouts.QUERY_MS, svc) { it.activeModel() }
+                callWithTimeout(
+                    "activeModel",
+                    LlmBridgeTimeouts.QUERY_MS,
+                    svc,
+                    restartOnTimeout = false,
+                ) { it.activeModel() }
             }.getOrDefault("") == modelId
         ) {
             remember(modelId, nCtx)
@@ -319,7 +335,12 @@ class LlmBridge(context: Context) {
     /** Mirrors the engine's resolved parameters into the UI state. */
     private fun publishResolvedConfig(svc: ILlmService) {
         val json = runCatching {
-            callWithTimeout("resolvedConfig", LlmBridgeTimeouts.QUERY_MS, svc) { it.resolvedConfig() }
+            callWithTimeout(
+                "resolvedConfig",
+                LlmBridgeTimeouts.QUERY_MS,
+                svc,
+                restartOnTimeout = false,
+            ) { it.resolvedConfig() }
         }.getOrDefault("")
         WorkerState.publishEngineConfig(json)
     }
@@ -368,9 +389,12 @@ class LlmBridge(context: Context) {
         // A manual switch already in flight decides which model to load.
         if (WorkerState.status.value.switchingModel.isNotEmpty()) return
         val prefs = EnginePrefs(app)
-        val model = prefs.defaultModel
+        val catalog = ModelCatalog.load(app)
+        // Explicit app default wins; otherwise preload the last model the
+        // phone loaded (worker-core persists it as state.json active_model).
+        val model = prefs.defaultModel.ifEmpty { catalog.activeModel.orEmpty() }
         if (model.isEmpty()) return
-        val installed = ModelCatalog.load(app).models.any { it.id == model && it.installed }
+        val installed = catalog.models.any { it.id == model && it.installed }
         if (!installed) {
             AppLog.warn(TAG, "默认模型未安装，跳过预加载：$model")
             return
@@ -394,7 +418,11 @@ class LlmBridge(context: Context) {
     /** Current resolved inference parameters JSON of the resident model. */
     fun currentEngineConfig(): String =
         runCatching {
-            callWithTimeout("resolvedConfig", LlmBridgeTimeouts.QUERY_MS) { it.resolvedConfig() }
+            callWithTimeout(
+                "resolvedConfig",
+                LlmBridgeTimeouts.QUERY_MS,
+                restartOnTimeout = false,
+            ) { it.resolvedConfig() }
         }.getOrDefault("")
 
     fun unload() {
@@ -411,7 +439,11 @@ class LlmBridge(context: Context) {
     }
 
     fun activeModel(): String = runCatching {
-        callWithTimeout("activeModel", LlmBridgeTimeouts.QUERY_MS) { it.activeModel() }
+        callWithTimeout(
+            "activeModel",
+            LlmBridgeTimeouts.QUERY_MS,
+            restartOnTimeout = false,
+        ) { it.activeModel() }
     }.getOrDefault("")
 
     /**
@@ -423,7 +455,12 @@ class LlmBridge(context: Context) {
         val model = request?.optString("model_id").orEmpty()
         if (model.isEmpty()) return
         val active = runCatching {
-            callWithTimeout("activeModel", LlmBridgeTimeouts.QUERY_MS, svc) { it.activeModel() }
+            callWithTimeout(
+                "activeModel",
+                LlmBridgeTimeouts.QUERY_MS,
+                svc,
+                restartOnTimeout = false,
+            ) { it.activeModel() }
         }.getOrDefault("")
         if (active == model) {
             synchronized(this) {

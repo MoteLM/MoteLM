@@ -39,8 +39,9 @@ pub const STALL_TIMEOUT: Duration = Duration::from_secs(5);
 pub const TERMINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How long a switch waits for in-flight work before force-cancelling it
-/// (`BusyPolicy::Drain`).
-pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(300);
+/// (`BusyPolicy::Drain`). Slow phone generations can run for many minutes, so
+/// give them 30 minutes before a drain turns into a forced cancel.
+pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// Snapshot of the runner, used to fill `DeviceStatus`.
 #[derive(Debug, Clone, Default, PartialEq)]
