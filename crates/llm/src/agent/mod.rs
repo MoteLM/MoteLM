@@ -5,14 +5,14 @@
 //! [`ContextManager`](crate::context::ContextManager).
 
 pub mod escalate;
-pub mod grammar;
+pub use bicycle_protocol::grammar;
 pub mod init;
 pub mod r#loop;
 pub mod profile;
 #[cfg(feature = "store")]
 pub mod store;
 pub mod stream;
-pub mod tools;
+pub use bicycle_protocol::tools;
 pub mod verify;
 
 pub use escalate::EscalationPolicy;

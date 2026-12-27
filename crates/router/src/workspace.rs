@@ -1,12 +1,12 @@
-//! Router-side workspace configuration over the shared `bicycle-llm` sandbox.
+//! Router-side workspace configuration over the shared `bicycle-protocol` sandbox.
 //!
 //! Path validation, whole-file and windowed reads, recursive listings and
-//! workspace selection all live in [`bicycle_llm::workspace`]. Only the
+//! workspace selection all live in [`bicycle_protocol::workspace`]. Only the
 //! router-specific root discovery (config + `sessions.db`) stays here.
 
 use std::path::PathBuf;
 
-pub use bicycle_llm::workspace::*;
+pub use bicycle_protocol::workspace::*;
 
 /// All extra workspace roots allowed besides `<data_dir>/workspace`:
 /// `[agent] workspace_roots` from config plus directories added from the

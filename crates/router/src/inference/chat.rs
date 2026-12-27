@@ -50,10 +50,10 @@ pub fn history_budget(default_ctx: u32, max_tokens: u32) -> usize {
 /// Leading system messages are kept (truncated only when they alone exceed a
 /// third of the budget). The newest turns are then kept until the budget is
 /// full; the very latest turn is always represented, truncated if necessary.
-/// This is the router-side use of the `bicycle-llm` context layer: small
+/// This is the router-side use of the `bicycle-protocol` budget layer: small
 /// models should never receive an unbounded transcript.
 pub fn fit_messages(mut messages: Vec<ChatMessage>, budget_tokens: usize) -> Vec<ChatMessage> {
-    use bicycle_llm::context::{estimate_tokens, truncate_to_tokens};
+    use bicycle_protocol::budget::{estimate_tokens, truncate_to_tokens};
 
     if budget_tokens == 0 || messages.is_empty() {
         return messages;
@@ -1074,7 +1074,7 @@ mod tests {
         assert_eq!(fitted.last().unwrap().content, "新问题");
         let used: usize = fitted
             .iter()
-            .map(|message| bicycle_llm::context::estimate_tokens(&message.content) + 4)
+            .map(|message| bicycle_protocol::budget::estimate_tokens(&message.content) + 4)
             .sum();
         assert!(used <= 140, "fitted prompt used {used} tokens");
     }

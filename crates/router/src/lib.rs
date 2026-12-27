@@ -7,7 +7,7 @@
 //! - [`inference`]: model placement, generation streaming, embeddings and routing policy.
 //! - [`conversations`]: durable chat history and turn services.
 //! - [`bicycle_kb`] (external crate): document chunk storage, vector retrieval and RAG services.
-//! - [`workspace`]: sandboxed file access shared with `bicycle-llm`.
+//! - [`workspace`]: sandboxed file access shared with `bicycle-protocol`.
 //! - [`api`]: HTTP transport adapters (`/v1`, `/control`, model file server).
 //!
 //! Unit tests live next to the code they test in `#[cfg(test)]` modules; `tests/`

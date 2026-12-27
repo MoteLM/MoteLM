@@ -548,7 +548,7 @@ impl Workspace {
             if line.trim().is_empty() && out.is_empty() {
                 continue;
             }
-            let cost = crate::context::estimate_tokens(line) + 2;
+            let cost = crate::budget::estimate_tokens(line) + 2;
             if used + cost > max_tokens {
                 out.push_str("\n…（规则过长已按 token 预算截断）");
                 break;

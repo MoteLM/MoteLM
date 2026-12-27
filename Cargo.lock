@@ -483,6 +483,7 @@ dependencies = [
  "anthropic",
  "anyhow",
  "async-openai",
+ "bicycle-protocol",
  "clap",
  "crossterm",
  "ratatui",
@@ -609,7 +610,6 @@ name = "bicycle-worker-llama"
 version = "0.1.0"
 dependencies = [
  "bicycle-llama-sys",
- "bicycle-llm",
  "bicycle-protocol",
  "bicycle-worker-core",
  "minijinja",

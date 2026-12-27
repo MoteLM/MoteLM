@@ -8,7 +8,7 @@
 use bicycle_protocol::openai::{ChatCompletionMessageToolCall, FunctionCall, ToolCall};
 use serde_json::Value;
 
-pub use bicycle_llm::agent::tools::{Envelope, ToolChoice, ToolSpec, parse_envelope};
+pub use bicycle_protocol::tools::{Envelope, ToolChoice, ToolSpec, parse_envelope};
 
 /// Why a `tools` array failed validation.
 #[derive(Debug, thiserror::Error)]

@@ -27,7 +27,7 @@ pub enum ToolChoice {
 
 /// Which tools may run.
 ///
-/// Owned so it can be snapshotted into [`AgentOptions`](super::AgentOptions)
+/// Owned so it can be snapshotted into `AgentOptions`
 /// without borrowing application config across the loop.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolPolicy {
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn compact_protocol_stays_well_under_schema_dump_budget() {
-        use crate::context::estimate_tokens;
+        use crate::budget::estimate_tokens;
         let prompt = protocol_prompt(&builtin_tool_specs());
         assert!(
             estimate_tokens(&prompt) <= 520,
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn full_write_tool_protocol_stays_compact() {
-        use crate::context::estimate_tokens;
+        use crate::budget::estimate_tokens;
         let specs: Vec<ToolSpec> = builtin_tool_specs()
             .into_iter()
             .chain(write_tool_specs())

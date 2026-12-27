@@ -243,7 +243,7 @@ pub async fn default_embedding_model_id(
 /// Rough input token estimate used by `*/input_tokens` endpoints (same heuristic
 /// as local `/v1/messages/count_tokens`).
 pub fn estimate_text_tokens(text: &str) -> u64 {
-    u64::try_from(bicycle_llm::context::estimate_tokens(text)).unwrap_or(u64::MAX)
+    u64::try_from(bicycle_protocol::budget::estimate_tokens(text)).unwrap_or(u64::MAX)
 }
 
 /// Status and native error type for a chat failure (shared by unary and SSE errors).

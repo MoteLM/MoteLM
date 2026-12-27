@@ -1,10 +1,10 @@
 //! GBNF grammars for constrained decoding.
 //!
-//! The implementation lives in `bicycle-llm` together with the tool envelope
+//! The implementation lives in `bicycle-protocol` together with the tool envelope
 //! it constrains; this module keeps the historical
 //! `crate::inference::grammar` path working for the router's provider API.
 
-pub use bicycle_llm::agent::grammar::*;
+pub use bicycle_protocol::grammar::*;
 
 // Router OpenAI/Anthropic/Responses tool contract: generic prompt (no built-in
 // KB-agent rules) plus single- or multi-call JSON envelopes.
@@ -33,11 +33,11 @@ ws ::= [ \t\n\r]*
 /// - `{"action":"tool","calls":[{"name":"...","arguments":{...}}, ...]}` (when
 ///   `allow_parallel` is true)
 pub fn router_tool_grammar(
-    tools: &[bicycle_llm::agent::tools::ToolSpec],
-    choice: &bicycle_llm::agent::tools::ToolChoice,
+    tools: &[bicycle_protocol::tools::ToolSpec],
+    choice: &bicycle_protocol::tools::ToolChoice,
     allow_parallel: bool,
 ) -> String {
-    use bicycle_llm::agent::tools::ToolChoice;
+    use bicycle_protocol::tools::ToolChoice;
     let allow_final = matches!(choice, ToolChoice::Auto | ToolChoice::None);
     let names: Vec<&str> = match choice {
         ToolChoice::Function(name) => vec![name.as_str()],

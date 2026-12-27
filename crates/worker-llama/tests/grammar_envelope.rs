@@ -8,11 +8,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use bicycle_llm::agent::tools::{
-    ToolChoice, builtin_tool_specs, protocol_prompt,
-};
 use bicycle_protocol::{
     config::LoadConfig,
+    grammar::tool_envelope_grammar,
+    tools::{ToolChoice, builtin_tool_specs, protocol_prompt},
     v1::{ChatMessage, SamplingParams},
 };
 use bicycle_worker_core::engine::{Engine, GenerateInput};
@@ -47,7 +46,7 @@ fn phi4_mini_tool_envelope_grammar_does_not_crash_or_drift() {
         .expect("load model");
 
     let specs = builtin_tool_specs();
-    let grammar = bicycle_llm::agent::grammar::tool_envelope_grammar(&specs, &ToolChoice::Auto);
+    let grammar = tool_envelope_grammar(&specs, &ToolChoice::Auto);
     eprintln!("=== grammar ===\n{grammar}\n=== end grammar ===");
 
     for run in 0..6 {
@@ -103,8 +102,7 @@ fn phi4_mini_tool_envelope_grammar_does_not_crash_or_drift() {
     }
 
     // Forced final branch (`ToolChoice::None`) also decodes without crashing.
-    let final_grammar =
-        bicycle_llm::agent::grammar::tool_envelope_grammar(&specs, &ToolChoice::None);
+    let final_grammar = tool_envelope_grammar(&specs, &ToolChoice::None);
     for run in 0..2 {
         let messages = vec![
             ChatMessage {
