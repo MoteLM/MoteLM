@@ -357,26 +357,39 @@ async fn control_v1_auth_modes_and_three_layer_isolation() {
     assert!(sse_resp.headers().get(header::CONTENT_ENCODING).is_none());
 
     // Console-only routes are not exposed under `/control/v1/*`, while `/control/*` keeps them.
-    for path in ["sessions", "logs"] {
-        let (v1_status, _) = call_json(
-            &app,
-            "GET",
-            &format!("/control/v1/{path}"),
-            Some(&pairing_token),
-            None,
-        )
-        .await;
-        assert_eq!(v1_status, StatusCode::NOT_FOUND, "/control/v1/{path}");
+    let (v1_logs, _) = call_json(
+        &app,
+        "GET",
+        "/control/v1/logs",
+        Some(&pairing_token),
+        None,
+    )
+    .await;
+    assert_eq!(v1_logs, StatusCode::NOT_FOUND, "/control/v1/logs");
+    let (logs_status, _) = call_json(
+        &app,
+        "GET",
+        "/control/logs",
+        Some(&pairing_token),
+        None,
+    )
+    .await;
+    assert_eq!(logs_status, StatusCode::OK, "/control/logs");
 
-        let (legacy_status, _) = call_json(
-            &app,
-            "GET",
-            &format!("/control/{path}"),
-            Some(&pairing_token),
-            None,
-        )
-        .await;
-        assert_eq!(legacy_status, StatusCode::OK, "/control/{path}");
+    // Desktop session/agent/workspace console routes belong to bicycle-agent
+    // and are no longer mounted on the Router.
+    for path in ["sessions", "agents", "workspace"] {
+        for prefix in ["/control", "/control/v1"] {
+            let (status, _) = call_json(
+                &app,
+                "GET",
+                &format!("{prefix}/{path}"),
+                Some(&pairing_token),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{prefix}/{path}");
+        }
     }
 
     let _ = std::fs::remove_dir_all(&dir_default);

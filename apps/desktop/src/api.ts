@@ -39,7 +39,8 @@ interface Access {
   token: string;
 }
 
-let cached: Access | null = null;
+let cachedRouter: Access | null = null;
+let cachedAgent: Access | null = null;
 
 /**
  * Last known router endpoint, for non-fetch consumers such as `<img>` URLs.
@@ -50,34 +51,52 @@ let cached: Access | null = null;
  */
 export function routerEndpoint(): string {
   return (
-    cached?.endpoint ??
+    cachedRouter?.endpoint ??
     localStorage.getItem("bicycle.endpoint") ??
     "http://127.0.0.1:8443"
   );
 }
 
 /**
- * Where the router API lives and the pairing token that guards `/control/*`.
+ * Where the Router API lives and the pairing token that guards Router
+ * `/control/*`.
  *
  * Inside the Tauri shell the Rust side hands both over; in a plain browser
  * (Vite dev without Tauri) fall back to localStorage so the UI can still be
  * developed against a running router.
  */
 export async function getAccess(): Promise<Access> {
-  if (cached) return cached;
+  if (cachedRouter) return cachedRouter;
   try {
-    cached = await invoke<Access>("router_access");
+    cachedRouter = await invoke<Access>("router_access");
   } catch {
-    cached = {
+    cachedRouter = {
       endpoint: localStorage.getItem("bicycle.endpoint") ?? "http://127.0.0.1:8443",
       token: localStorage.getItem("bicycle.token") ?? "",
     };
   }
-  return cached;
+  return cachedRouter;
 }
 
-async function controlFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const { endpoint, token } = await getAccess();
+/**
+ * Where the PC Agent service lives and its independent Agent token. Sessions,
+ * agent profiles and workspace endpoints live here, not on the Router.
+ */
+export async function getAgentAccess(): Promise<Access> {
+  if (cachedAgent) return cachedAgent;
+  try {
+    cachedAgent = await invoke<Access>("agent_access");
+  } catch {
+    cachedAgent = {
+      endpoint:
+        localStorage.getItem("bicycle.agentEndpoint") ?? "http://127.0.0.1:8445",
+      token: localStorage.getItem("bicycle.agentToken") ?? "",
+    };
+  }
+  return cachedAgent;
+}
+
+async function fetchJson<T>(endpoint: string, token: string, path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${endpoint}${path}`, {
     ...init,
     headers: {
@@ -100,6 +119,16 @@ async function controlFetch<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(message);
   }
   return (await res.json()) as T;
+}
+
+async function controlFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const { endpoint, token } = await getAccess();
+  return fetchJson<T>(endpoint, token, path, init);
+}
+
+async function agentFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const { endpoint, token } = await getAgentAccess();
+  return fetchJson<T>(endpoint, token, path, init);
 }
 
 export const fetchOverview = () => controlFetch<Overview>("/control/overview");
@@ -333,7 +362,7 @@ export const fetchSessions = (limit = 50, cursor?: string | null, q?: string) =>
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set("cursor", cursor);
   if (q) params.set("q", q);
-  return controlFetch<SessionPage>(`/control/sessions?${params}`);
+  return agentFetch<SessionPage>(`/control/sessions?${params}`);
 };
 
 export const createSession = (
@@ -342,7 +371,7 @@ export const createSession = (
   workspace?: string,
   agentId?: string,
 ) =>
-  controlFetch<SessionSummary>("/control/sessions", {
+  agentFetch<SessionSummary>("/control/sessions", {
     method: "POST",
     body: JSON.stringify({
       model_id: modelId,
@@ -355,7 +384,7 @@ export const createSession = (
 export const fetchSession = (id: string, before?: number | null, limit = 100) => {
   const params = new URLSearchParams({ limit: String(limit) });
   if (before != null) params.set("before", String(before));
-  return controlFetch<SessionDetail>(
+  return agentFetch<SessionDetail>(
     `/control/sessions/${encodeURIComponent(id)}?${params}`,
   );
 };
@@ -364,53 +393,53 @@ export const updateSession = (
   id: string,
   body: { title?: string; model_id?: string; workspace?: string; agent_id?: string },
 ) =>
-  controlFetch<SessionSummary>(`/control/sessions/${encodeURIComponent(id)}`, {
+  agentFetch<SessionSummary>(`/control/sessions/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });
 
-/** Explicitly stop the running turn of a session on the router. */
+/** Explicitly stop the running turn of a session on the Agent service. */
 export const stopSessionMessage = (id: string) =>
-  controlFetch<{ stopped: boolean }>(
+  agentFetch<{ stopped: boolean }>(
     `/control/sessions/${encodeURIComponent(id)}/stop`,
     { method: "POST" },
   );
 
 // ---------------------------------------------------------------- agents
 
-export const fetchAgents = () => controlFetch<AgentProfile[]>("/control/agents");
+export const fetchAgents = () => agentFetch<AgentProfile[]>("/control/agents");
 
 export const fetchAgent = (id: string) =>
-  controlFetch<AgentProfile>(`/control/agents/${encodeURIComponent(id)}`);
+  agentFetch<AgentProfile>(`/control/agents/${encodeURIComponent(id)}`);
 
 export const createAgent = (body: AgentInput) =>
-  controlFetch<AgentProfile>("/control/agents", {
+  agentFetch<AgentProfile>("/control/agents", {
     method: "POST",
     body: JSON.stringify(body),
   });
 
 export const updateAgent = (id: string, body: AgentInput) =>
-  controlFetch<AgentProfile>(`/control/agents/${encodeURIComponent(id)}`, {
+  agentFetch<AgentProfile>(`/control/agents/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });
 
 export const deleteAgent = (id: string) =>
-  controlFetch<{ deleted: string }>(`/control/agents/${encodeURIComponent(id)}`, {
+  agentFetch<{ deleted: string }>(`/control/agents/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 
 export const deleteSession = (id: string) =>
-  controlFetch<{ deleted: string }>(`/control/sessions/${encodeURIComponent(id)}`, {
+  agentFetch<{ deleted: string }>(`/control/sessions/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 
 /**
  * Stream one turn of a stored session. `onEvent` receives placement, tokens,
  * usage and persistence ids. Aborting `signal` only closes this client's
- * stream: the router keeps running the turn to completion and persists the
+ * stream: the Agent keeps running the turn to completion and persists the
  * full reply (re-fetch the session to pick it up). Use `stopSessionMessage`
- * to explicitly cancel the turn on the router.
+ * to explicitly cancel the turn on the Agent service.
  */
 export async function streamSessionMessage(
   sessionId: string,
@@ -420,7 +449,7 @@ export async function streamSessionMessage(
   modelId?: string,
   settings?: GenerationSettings,
 ): Promise<void> {
-  const { endpoint, token } = await getAccess();
+  const { endpoint, token } = await getAgentAccess();
   const res = await fetch(
     `${endpoint}/control/sessions/${encodeURIComponent(sessionId)}/messages`,
     {
@@ -583,7 +612,7 @@ export const fetchWorkspaceFiles = (q?: string, root?: string) => {
   if (q) params.set("q", q);
   if (root) params.set("root", root);
   const suffix = params.toString();
-  return controlFetch<WorkspaceListing>(
+  return agentFetch<WorkspaceListing>(
     `/control/workspace${suffix ? `?${suffix}` : ""}`,
   );
 };
@@ -591,28 +620,28 @@ export const fetchWorkspaceFiles = (q?: string, root?: string) => {
 export const fetchWorkspaceFile = (path: string, root?: string) => {
   const params = new URLSearchParams({ path });
   if (root) params.set("root", root);
-  return controlFetch<WorkspaceFileContent>(
+  return agentFetch<WorkspaceFileContent>(
     `/control/workspace/file?${params}`,
   );
 };
 
 export const fetchWorkspaceDirs = () =>
-  controlFetch<{ directories: WorkspaceDir[] }>("/control/workspace/dirs");
+  agentFetch<{ directories: WorkspaceDir[] }>("/control/workspace/dirs");
 
 export const createWorkspaceDir = (path: string) =>
-  controlFetch<{ created: string }>("/control/workspace/dirs", {
+  agentFetch<{ created: string }>("/control/workspace/dirs", {
     method: "POST",
     body: JSON.stringify({ path }),
   });
 
 export const addWorkspaceRoot = (path: string) =>
-  controlFetch<{ root: string; directories: WorkspaceDir[] }>(
+  agentFetch<{ root: string; directories: WorkspaceDir[] }>(
     "/control/workspace/roots",
     { method: "POST", body: JSON.stringify({ path }) },
   );
 
 export const browseWorkspaceDirs = (path: string) =>
-  controlFetch<WorkspaceBrowse>(
+  agentFetch<WorkspaceBrowse>(
     `/control/workspace/browse?${new URLSearchParams({ path })}`,
   );
 

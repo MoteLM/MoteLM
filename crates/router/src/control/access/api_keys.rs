@@ -92,6 +92,9 @@ struct ApiKeyRecord {
     scopes: Vec<String>,
     #[serde(default = "default_enabled")]
     enabled: bool,
+    /// Runtime-only launch key injected by the PC launcher. Never serialized.
+    #[serde(skip)]
+    runtime: bool,
 }
 
 fn default_enabled() -> bool {
@@ -262,15 +265,49 @@ impl ApiKeyStore {
     }
 
     pub fn list(&self) -> Vec<ApiKeyView> {
-        self.lock().keys.iter().map(ApiKeyRecord::view).collect()
+        self.lock()
+            .keys
+            .iter()
+            .filter(|key| !key.runtime)
+            .map(ApiKeyRecord::view)
+            .collect()
     }
 
     pub fn get(&self, id: &str) -> Option<ApiKeyView> {
         self.lock()
             .keys
             .iter()
-            .find(|key| key.id == id)
+            .find(|key| key.id == id && !key.runtime)
             .map(ApiKeyRecord::view)
+    }
+
+    /// Add an in-memory key that verifies like a normal key but is never
+    /// written to `api_keys.json`, never listed in the management API and does
+    /// not flip `require_auth` on disk. Used by the PC launcher to inject a
+    /// runtime-only key for the local Agent service.
+    pub fn add_runtime_key(&self, secret: &str, name: &str) -> Result<(), ApiKeyError> {
+        let secret = secret.trim();
+        if secret.is_empty() {
+            return Ok(());
+        }
+        let record = ApiKeyRecord {
+            id: format!("runtime-{}", new_key_id()),
+            name: if name.trim().is_empty() {
+                "runtime".to_owned()
+            } else {
+                name.trim().to_owned()
+            },
+            prefix: display_prefix(secret),
+            hash: hash_secret(secret),
+            created_at: time::now_unix(),
+            last_used_at: None,
+            expires_at: None,
+            scopes: Vec::new(),
+            enabled: true,
+            runtime: true,
+        };
+        self.lock().keys.push(record);
+        Ok(())
     }
 
     /// Mint a key. The returned secret is never recoverable afterwards.
@@ -293,6 +330,7 @@ impl ApiKeyStore {
             expires_at: request.expires_at,
             scopes,
             enabled: true,
+            runtime: false,
         };
         let view = record.view();
         let mut file = self.lock();
@@ -308,7 +346,11 @@ impl ApiKeyStore {
         request: &UpdateKeyRequest,
     ) -> Result<Option<ApiKeyView>, ApiKeyError> {
         let mut file = self.lock();
-        let Some(record) = file.keys.iter_mut().find(|key| key.id == id) else {
+        let Some(record) = file
+            .keys
+            .iter_mut()
+            .find(|key| key.id == id && !key.runtime)
+        else {
             return Ok(None);
         };
         if let Some(name) = &request.name {
@@ -334,7 +376,7 @@ impl ApiKeyStore {
     pub fn delete(&self, id: &str) -> Result<bool, ApiKeyError> {
         let mut file = self.lock();
         let before = file.keys.len();
-        file.keys.retain(|key| key.id != id);
+        file.keys.retain(|key| key.id != id || key.runtime);
         let deleted = file.keys.len() != before;
         if deleted {
             self.save_locked(&file)?;
@@ -347,7 +389,11 @@ impl ApiKeyStore {
     pub fn rotate(&self, id: &str) -> Result<Option<CreatedKey>, ApiKeyError> {
         let secret = new_secret();
         let mut file = self.lock();
-        let Some(record) = file.keys.iter_mut().find(|key| key.id == id) else {
+        let Some(record) = file
+            .keys
+            .iter_mut()
+            .find(|key| key.id == id && !key.runtime)
+        else {
             return Ok(None);
         };
         record.hash = hash_secret(&secret);
@@ -362,7 +408,18 @@ impl ApiKeyStore {
         if self.path.as_os_str().is_empty() {
             return Ok(());
         }
-        let json = serde_json::to_string_pretty(file)?;
+        // Runtime-only launch keys never touch disk.
+        let persist = KeysFile {
+            schema_version: file.schema_version,
+            require_auth: file.require_auth,
+            keys: file
+                .keys
+                .iter()
+                .filter(|key| !key.runtime)
+                .cloned()
+                .collect(),
+        };
+        let json = serde_json::to_string_pretty(&persist)?;
         crate::private_file::write_private(&self.path, json.as_bytes())?;
         Ok(())
     }

@@ -9,25 +9,21 @@ license.workspace = true
 [features]
 # Local embedding runtime is on by default: PC knowledge bases embed documents
 # with a dedicated loopback worker on this machine rather than a phone.
-# Built-in console Agent (`bicycle-llm`) is also on by default so desktop builds
-# keep existing behavior; headless builds can pass `--no-default-features` (or
-# enable only `local-embeddings`) to omit `bicycle-llm`.
-default = ["local-embeddings", "builtin-agent"]
+# Headless builds can pass `--no-default-features` to omit llama.cpp.
+default = ["local-embeddings"]
 # Dedicated local embedding worker (compiles the bundled llama.cpp C++ engine).
 local-embeddings = ["dep:bicycle-worker-core", "dep:bicycle-worker-llama"]
 # Full in-process PC worker for chat models as well.
 local-worker = ["local-embeddings"]
-# Built-in console Agent loop and `/control/agents` profile endpoints.
-builtin-agent = ["dep:bicycle-llm", "bicycle-llm/store"]
 
 [dependencies]
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
 axum-extra = { workspace = true }
+base64 = { workspace = true }
 bicycle-protocol = { workspace = true }
 bicycle-kb = { workspace = true }
-bicycle-llm = { workspace = true, optional = true }
 bicycle-worker-core = { path = "../worker-core", optional = true }
 bicycle-worker-llama = { path = "../worker-llama", optional = true }
 if-addrs = "0.16"

@@ -1,13 +1,11 @@
-//! Chat session console API (`/control/sessions`).
+﻿//! Chat session console API (`/control/sessions`).
 //!
-//! CRUD delegates to [`crate::conversations::store::SessionStore`]; message streaming delegates to the
-//! domain turn service in [`crate::conversations::service`] and only encodes
+//! CRUD delegates to [`crate::store::SessionStore`]; message streaming delegates to the
+//! domain turn service in [`crate::service`] and only encodes
 //! the resulting domain events as SSE frames.
 
-#[cfg(feature = "builtin-agent")]
 use std::convert::Infallible;
 
-#[cfg(feature = "builtin-agent")]
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::{
     Json,
@@ -16,16 +14,14 @@ use axum::{
 };
 use axum_extra::extract::Query;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "builtin-agent")]
 use tokio_stream::{StreamExt as _, wrappers::ReceiverStream};
 
 use crate::{
-    api::{RouterError, auth::authorize},
-    conversations::store::{MessagePage, SessionPage, SessionSummary},
-    state::AppState,
+    api::{ApiError, auth::authorize},
+    service::{self, SendMessageBody},
+    state::AgentState,
+    store::{MessagePage, SessionPage, SessionSummary},
 };
-#[cfg(feature = "builtin-agent")]
-use crate::conversations::service::{self, SendMessageBody};
 
 /// Default / maximum page sizes.
 const SESSION_PAGE: usize = 50;
@@ -85,10 +81,10 @@ pub struct SessionDetail {
 
 /// `GET /control/sessions?limit=&cursor=&q=`
 pub async fn list_sessions(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
-) -> Result<Json<SessionPage>, RouterError> {
+) -> Result<Json<SessionPage>, ApiError> {
     authorize(&state, &headers)?;
     let limit = query.limit.unwrap_or(SESSION_PAGE).clamp(1, MAX_PAGE);
     Ok(Json(
@@ -101,13 +97,13 @@ pub async fn list_sessions(
 
 /// `POST /control/sessions` with `{ "model_id": "...", "title": "..." }`.
 pub async fn create_session(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Json(body): Json<CreateBody>,
-) -> Result<(StatusCode, Json<SessionSummary>), RouterError> {
+) -> Result<(StatusCode, Json<SessionSummary>), ApiError> {
     authorize(&state, &headers)?;
     if body.model_id.trim().is_empty() {
-        return Err(RouterError::bad_request("model_id is required"));
+        return Err(ApiError::bad_request("model_id is required"));
     }
     let workspace = body
         .workspace
@@ -126,20 +122,12 @@ pub async fn create_session(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    if let Some(agent_id) = agent_id {
-        #[cfg(not(feature = "builtin-agent"))]
-        {
-            let _ = agent_id;
-            return Err(RouterError::bad_request(
-                "agent profiles require the `builtin-agent` feature",
-            ));
-        }
-        #[cfg(feature = "builtin-agent")]
-        if state.agents().get(agent_id).await?.is_none() {
-            return Err(RouterError::bad_request(format!(
-                "agent {agent_id:?} not found"
-            )));
-        }
+    if let Some(agent_id) = agent_id
+        && state.agents().get(agent_id).await?.is_none()
+    {
+        return Err(ApiError::bad_request(format!(
+            "agent {agent_id:?} not found"
+        )));
     }
 
     let title = body.title.as_deref().unwrap_or_default();
@@ -149,7 +137,6 @@ pub async fn create_session(
         state.sessions.set_workspace(&session.id, workspace).await?;
         updated = true;
     }
-    #[cfg(feature = "builtin-agent")]
     if let Some(agent_id) = agent_id {
         state
             .sessions
@@ -162,24 +149,24 @@ pub async fn create_session(
             .sessions
             .get(&session.id)
             .await?
-            .ok_or_else(|| RouterError::session_not_found(&session.id))?;
+            .ok_or_else(|| ApiError::session_not_found(&session.id))?;
     }
     Ok((StatusCode::CREATED, Json(session)))
 }
 
 /// `GET /control/sessions/{id}?before=&limit=`
 pub async fn session_detail(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Query(query): Query<DetailQuery>,
-) -> Result<Json<SessionDetail>, RouterError> {
+) -> Result<Json<SessionDetail>, ApiError> {
     authorize(&state, &headers)?;
     let session = state
         .sessions
         .get(&id)
         .await?
-        .ok_or_else(|| RouterError::session_not_found(&id))?;
+        .ok_or_else(|| ApiError::session_not_found(&id))?;
     let limit = query.limit.unwrap_or(MESSAGE_PAGE).clamp(1, MAX_PAGE);
     let messages = state
         .sessions
@@ -190,17 +177,17 @@ pub async fn session_detail(
 
 /// `PATCH /control/sessions/{id}` with `{ "title": "...", "model_id": "..." }`.
 pub async fn update_session(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<UpdateBody>,
-) -> Result<Json<SessionSummary>, RouterError> {
+) -> Result<Json<SessionSummary>, ApiError> {
     authorize(&state, &headers)?;
 
     if let Some(model_id) = body.model_id.as_deref()
         && model_id.trim().is_empty()
     {
-        return Err(RouterError::bad_request("model_id must not be empty"));
+        return Err(ApiError::bad_request("model_id must not be empty"));
     }
     let workspace = body.workspace.as_deref().map(str::trim);
     if let Some(workspace) = workspace {
@@ -214,68 +201,54 @@ pub async fn update_session(
         let trimmed = raw.trim();
         (!trimmed.is_empty()).then_some(trimmed)
     });
-    if let Some(agent_id) = agent_update {
-        #[cfg(not(feature = "builtin-agent"))]
-        if agent_id.is_some() {
-            return Err(RouterError::bad_request(
-                "agent profiles require the `builtin-agent` feature",
-            ));
-        }
-        #[cfg(feature = "builtin-agent")]
-        if let Some(agent_id) = agent_id
-            && state.agents().get(agent_id).await?.is_none()
-        {
-            return Err(RouterError::bad_request(format!(
-                "agent {agent_id:?} not found"
-            )));
-        }
+    if let Some(Some(agent_id)) = agent_update
+        && state.agents().get(agent_id).await?.is_none()
+    {
+        return Err(ApiError::bad_request(format!(
+            "agent {agent_id:?} not found"
+        )));
     }
 
     if let Some(title) = body.title
         && !state.sessions.rename(&id, &title).await?
     {
-        return Err(RouterError::session_not_found(&id));
+        return Err(ApiError::session_not_found(&id));
     }
-    if let Some(model_id) = body.model_id {
-        if !state.sessions.set_model(&id, &model_id).await? {
-            return Err(RouterError::session_not_found(&id));
-        }
-        // The old placement (and its KV) no longer belongs to this session.
-        state.scheduler.lock().await.release_session(&id);
+    if let Some(model_id) = body.model_id
+        && !state.sessions.set_model(&id, &model_id).await?
+    {
+        return Err(ApiError::session_not_found(&id));
     }
     if let Some(workspace) = workspace
         && !state.sessions.set_workspace(&id, workspace).await?
     {
-        return Err(RouterError::session_not_found(&id));
+        return Err(ApiError::session_not_found(&id));
     }
     if let Some(agent_id) = agent_update
         && !state.sessions.set_agent(&id, agent_id).await?
     {
-        return Err(RouterError::session_not_found(&id));
+        return Err(ApiError::session_not_found(&id));
     }
 
     let session = state
         .sessions
         .get(&id)
         .await?
-        .ok_or_else(|| RouterError::session_not_found(&id))?;
-    #[cfg(feature = "builtin-agent")]
+        .ok_or_else(|| ApiError::session_not_found(&id))?;
     state.runtimes.forget_agent(&id).await;
     Ok(Json(session))
 }
 
 /// `DELETE /control/sessions/{id}`
 pub async fn delete_session(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, RouterError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     authorize(&state, &headers)?;
     if !state.sessions.delete(&id).await? {
-        return Err(RouterError::session_not_found(&id));
+        return Err(ApiError::session_not_found(&id));
     }
-    state.scheduler.lock().await.release_session(&id);
-    #[cfg(feature = "builtin-agent")]
     state.runtimes.forget_agent(&id).await;
     Ok(Json(serde_json::json!({ "deleted": id })))
 }
@@ -283,13 +256,12 @@ pub async fn delete_session(
 /// `POST /control/sessions/{id}/messages` with `{ "content": "..." }`.
 ///
 /// Streams [`SessionEvent`](service::SessionEvent)s as SSE and ends with `data: [DONE]`.
-#[cfg(feature = "builtin-agent")]
 pub async fn send_message(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SendMessageBody>,
-) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, RouterError> {
+) -> Result<Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>>, ApiError> {
     authorize(&state, &headers)?;
     let rx = service::send_message_stream(&state.conversation_context(), &id, &body).await?;
     let frames = ReceiverStream::new(rx)
@@ -305,12 +277,11 @@ pub async fn send_message(
 
 /// `POST /control/sessions/{id}/stop`: explicitly stop the running turn of a
 /// session (unlike closing the SSE stream, which lets the turn finish).
-#[cfg(feature = "builtin-agent")]
 pub async fn stop_message(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, RouterError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     authorize(&state, &headers)?;
     let stopped = state.runtimes.cancel_turn(&id);
     Ok(Json(serde_json::json!({ "stopped": stopped })))

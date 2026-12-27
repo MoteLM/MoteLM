@@ -14,7 +14,10 @@ use std::{
 };
 
 use anyhow::Context;
-use bicycle_protocol::{tls::{TlsIdentity, install_crypto_provider}, version::PROTOCOL_VERSION};
+use bicycle_protocol::{
+    tls::{TlsIdentity, install_crypto_provider},
+    version::PROTOCOL_VERSION,
+};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
     server::conn::auto::Builder as HttpBuilder,
@@ -142,6 +145,9 @@ pub struct RunOptions {
     pub shutdown: Option<ShutdownSignal>,
     /// Optional override for [`GRACEFUL_SHUTDOWN_TIMEOUT`].
     pub graceful_shutdown_timeout: Option<Duration>,
+    /// Runtime-only `/v1` API key for in-process local services (the desktop
+    /// Agent). Never persisted to `api_keys.json`.
+    pub runtime_api_key: Option<String>,
 }
 
 struct BackgroundTasks {
@@ -265,6 +271,16 @@ where
         .await
         .context("create data dir")?;
     let api_keys = ApiKeyStore::load_or_create(&config.data_dir).context("load api keys")?;
+    if let Some(secret) = options
+        .runtime_api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|secret| !secret.is_empty())
+    {
+        api_keys
+            .add_runtime_key(secret, "PC local services")
+            .context("install runtime API key")?;
+    }
     if config.api.key.is_none() && config.auth_token.is_none() && api_keys.allows_anonymous() {
         tracing::warn!("no API key configured: /v1 is reachable by anyone who can reach this port");
     }
@@ -609,15 +625,14 @@ where
         drain_timeout,
     )
     .await;
-    let grpc_timeout = if result.is_err()
-        || shutdown.as_ref().is_some_and(ShutdownSignal::is_forced)
-    {
-        Duration::ZERO
-    } else if let Some(started) = drain_started.get() {
-        drain_timeout.saturating_sub(started.elapsed())
-    } else {
-        Duration::ZERO
-    };
+    let grpc_timeout =
+        if result.is_err() || shutdown.as_ref().is_some_and(ShutdownSignal::is_forced) {
+            Duration::ZERO
+        } else if let Some(started) = drain_started.get() {
+            drain_timeout.saturating_sub(started.elapsed())
+        } else {
+            Duration::ZERO
+        };
     background_tasks.shutdown(grpc_timeout, shutdown).await;
     result
 }

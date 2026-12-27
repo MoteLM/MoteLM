@@ -36,6 +36,11 @@ use tower_http::{
 use crate::state::AppState;
 
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+const X_BICYCLE_AFFINITY: HeaderName = HeaderName::from_static("x-bicycle-affinity");
+const X_BICYCLE_GRAMMAR: HeaderName = HeaderName::from_static("x-bicycle-grammar-gbnf");
+const X_BICYCLE_DEVICE_ID: HeaderName = HeaderName::from_static("x-bicycle-device-id");
+const X_BICYCLE_MODEL_ID: HeaderName = HeaderName::from_static("x-bicycle-model-id");
+const X_BICYCLE_REQUEST_ID: HeaderName = HeaderName::from_static("x-bicycle-request-id");
 
 /// Build the full axum router: `/v1` (API key), `/control` and `/control/v1`
 /// (control token or pairing token) and public routes.
@@ -128,7 +133,14 @@ fn panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> Response {
 
 /// CORS: configured origins, or permissive when the list is empty (dev).
 pub(crate) fn cors_layer(api: &ApiConfig) -> CorsLayer {
-    let expose = [X_REQUEST_ID, header::ACCEPT_RANGES, header::CONTENT_RANGE];
+    let expose = [
+        X_REQUEST_ID,
+        X_BICYCLE_DEVICE_ID,
+        X_BICYCLE_MODEL_ID,
+        X_BICYCLE_REQUEST_ID,
+        header::ACCEPT_RANGES,
+        header::CONTENT_RANGE,
+    ];
     if api.allowed_origins.is_empty() {
         return CorsLayer::permissive().expose_headers(expose);
     }
@@ -144,6 +156,8 @@ pub(crate) fn cors_layer(api: &ApiConfig) -> CorsLayer {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             X_REQUEST_ID,
+            X_BICYCLE_AFFINITY,
+            X_BICYCLE_GRAMMAR,
             axum::http::HeaderName::from_static("api-key"),
             axum::http::HeaderName::from_static("x-api-key"),
             axum::http::HeaderName::from_static("anthropic-version"),

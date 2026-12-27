@@ -5,6 +5,7 @@ members = [
     "crates/llm",
     "crates/kb",
     "crates/router",
+    "crates/agent",
     "crates/worker-core",
     "crates/worker-llama",
     "crates/worker-android",
@@ -33,6 +34,7 @@ bicycle-protocol = { path = "crates/protocol" }
 bicycle-llm = { path = "crates/llm" }
 bicycle-kb = { path = "crates/kb" }
 bicycle-router = { path = "crates/router" }
+bicycle-agent = { path = "crates/agent" }
 clap = { version = "4.6.10", features = ["derive"] }
 crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
 mdns-sd = "0.23"

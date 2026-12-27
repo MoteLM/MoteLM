@@ -4,7 +4,7 @@
 //! throwaway KV cache. Schema mirrors docs/worker-protocol.md appendix B.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicI64, Ordering},
 };
 
@@ -23,8 +23,7 @@ pub const DEFAULT_TITLE: &str = "新对话";
 /// Column list for `SessionSummary` reads, in one place so adding a field
 /// cannot drift between the SQL and the row mapper.
 const SESSION_SUMMARY_COLS: &str = "s.id, s.title, s.model_id, s.created_at, s.updated_at, \
-     (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count, \
-     s.agent_id, s.metadata";
+     (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count";
 /// Column list for `StoredMessage` reads (mapped by name).
 const MESSAGE_COLS: &str = "id, role, content, status, model_id, device_id, \
      prompt_tokens, completion_tokens, finish_reason, error, created_at, tool_trace";
@@ -35,10 +34,6 @@ pub struct SessionSummary {
     pub id: String,
     pub title: String,
     pub model_id: String,
-    /// Workspace subdirectory tools and `@` selection use ("" = root).
-    pub workspace: String,
-    /// Agent profile of this session; `None` means the default profile.
-    pub agent_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     pub message_count: i64,
@@ -405,64 +400,12 @@ impl SessionStore {
         Ok(changed > 0)
     }
 
-    /// Set the session's workspace subdirectory ("" = the workspace root).
-    ///
-    /// Stored in the metadata JSON, so no schema migration is needed.
-    pub async fn set_workspace(&self, id: &str, workspace: &str) -> Result<bool, SessionError> {
-        let Some(mut metadata) = self.metadata(id).await? else {
-            return Ok(false);
-        };
-        if !metadata.is_object() {
-            metadata = serde_json::json!({});
-        }
-        if workspace.is_empty() {
-            if let Some(object) = metadata.as_object_mut() {
-                object.remove("workspace");
-            }
-        } else {
-            metadata["workspace"] = serde_json::json!(workspace);
-        }
-        self.set_metadata(id, &metadata).await
-    }
-
-    /// External workspace roots authorized from the console, in add order.
-    pub async fn list_workspace_roots(&self) -> Result<Vec<PathBuf>, SessionError> {
-        let paths: Vec<String> =
-            sqlx::query_scalar("SELECT path FROM workspace_roots ORDER BY rowid")
-                .fetch_all(&self.pool)
-                .await?;
-        Ok(paths.into_iter().map(PathBuf::from).collect())
-    }
-
-    /// Authorize an external workspace root (idempotent; `path` must be canonical).
-    pub async fn add_workspace_root(&self, path: &Path) -> Result<(), SessionError> {
-        sqlx::query("INSERT OR IGNORE INTO workspace_roots (path, created_at) VALUES (?1, ?2)")
-            .bind(path.to_string_lossy().as_ref())
-            .bind(now_unix_ms())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
     /// Change the model a session is bound to.
     pub async fn set_model(&self, id: &str, model_id: &str) -> Result<bool, SessionError> {
         let changed =
             sqlx::query("UPDATE sessions SET model_id = ?2, updated_at = ?3 WHERE id = ?1")
                 .bind(id)
                 .bind(model_id)
-                .bind(self.next_ms())
-                .execute(&self.pool)
-                .await?
-                .rows_affected();
-        Ok(changed > 0)
-    }
-
-    /// Bind a session to an agent profile (`None` = the default profile).
-    pub async fn set_agent(&self, id: &str, agent_id: Option<&str>) -> Result<bool, SessionError> {
-        let changed =
-            sqlx::query("UPDATE sessions SET agent_id = ?2, updated_at = ?3 WHERE id = ?1")
-                .bind(id)
-                .bind(agent_id)
                 .bind(self.next_ms())
                 .execute(&self.pool)
                 .await?
@@ -645,8 +588,6 @@ impl SessionStore {
     }
 }
 
-/// DB projection behind [`SessionSummary`]: `workspace` is unpacked from the
-/// JSON `metadata` column after decoding.
 #[derive(sqlx::FromRow)]
 struct SessionSummaryRow {
     id: String,
@@ -655,22 +596,14 @@ struct SessionSummaryRow {
     created_at: i64,
     updated_at: i64,
     message_count: i64,
-    agent_id: Option<String>,
-    metadata: String,
 }
 
 impl From<SessionSummaryRow> for SessionSummary {
     fn from(row: SessionSummaryRow) -> Self {
-        let workspace = serde_json::from_str::<serde_json::Value>(&row.metadata)
-            .ok()
-            .and_then(|value| value.get("workspace")?.as_str().map(str::to_owned))
-            .unwrap_or_default();
         Self {
             id: row.id,
             title: row.title,
             model_id: row.model_id,
-            workspace,
-            agent_id: row.agent_id,
             created_at: row.created_at,
             updated_at: row.updated_at,
             message_count: row.message_count,
@@ -897,49 +830,6 @@ mod tests {
         let title = truncate_title(&long);
         assert_eq!(title.chars().count(), TITLE_MAX_CHARS + 1);
         assert!(title.ends_with('…'));
-    }
-
-    #[tokio::test]
-    async fn workspace_lives_in_session_metadata() {
-        let store = SessionStore::open_in_memory().await.unwrap();
-        let session = store.create("m", "对话").await.unwrap();
-        assert_eq!(session.workspace, "");
-
-        assert!(store.set_workspace(&session.id, "project-a").await.unwrap());
-        assert_eq!(
-            store.get(&session.id).await.unwrap().unwrap().workspace,
-            "project-a"
-        );
-        assert_eq!(store.list().await.unwrap()[0].workspace, "project-a");
-
-        // Clearing removes the key again.
-        assert!(store.set_workspace(&session.id, "").await.unwrap());
-        assert_eq!(store.get(&session.id).await.unwrap().unwrap().workspace, "");
-        assert!(!store.set_workspace("missing", "x").await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn agent_binding_is_stored_and_cleared() {
-        let store = SessionStore::open_in_memory().await.unwrap();
-        let session = store.create("m", "对话").await.unwrap();
-        assert_eq!(session.agent_id, None, "no profile means the default one");
-
-        assert!(store.set_agent(&session.id, Some("tools")).await.unwrap());
-        assert_eq!(
-            store.get(&session.id).await.unwrap().unwrap().agent_id,
-            Some("tools".into())
-        );
-        assert_eq!(
-            store.list().await.unwrap()[0].agent_id,
-            Some("tools".into())
-        );
-
-        assert!(store.set_agent(&session.id, None).await.unwrap());
-        assert_eq!(
-            store.get(&session.id).await.unwrap().unwrap().agent_id,
-            None
-        );
-        assert!(!store.set_agent("missing", Some("tools")).await.unwrap());
     }
 
     #[tokio::test]

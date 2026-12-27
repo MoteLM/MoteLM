@@ -104,11 +104,17 @@ pub fn routes(state: &AppState) -> Router<AppState> {
 
 async fn chat_completions_alias(
     axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
     crate::api::OpenAiJson(req): crate::api::OpenAiJson<
         bicycle_protocol::openai::CreateChatCompletionRequest,
     >,
 ) -> Response {
-    v1::chat::chat_completions(axum::extract::State(state), crate::api::OpenAiJson(req)).await
+    v1::chat::chat_completions(
+        axum::extract::State(state),
+        headers,
+        crate::api::OpenAiJson(req),
+    )
+    .await
 }
 
 async fn responses_alias(

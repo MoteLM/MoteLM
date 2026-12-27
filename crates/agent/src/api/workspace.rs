@@ -15,8 +15,8 @@ use axum_extra::extract::Query;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api::{RouterError, auth::authorize},
-    state::AppState,
+    api::{ApiError, auth::authorize},
+    state::AgentState,
     workspace::{self, MAX_LISTED_FILES, WorkspaceFile, WorkspaceFileContent},
 };
 #[derive(Debug, Deserialize)]
@@ -108,10 +108,10 @@ pub struct BrowseResponse {
 /// `GET /control/workspace/browse?path=/abs/prefix`: list child directories for
 /// `@workspace` path completion. Read-only and local to the router host.
 pub async fn browse(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Query(query): Query<BrowseQuery>,
-) -> Result<Json<BrowseResponse>, RouterError> {
+) -> Result<Json<BrowseResponse>, ApiError> {
     authorize(&state, &headers)?;
     Ok(Json(browse_dirs(query.path.as_deref())))
 }
@@ -212,10 +212,10 @@ fn browse_dirs(raw_path: Option<&str>) -> BrowseResponse {
 
 /// `GET /control/workspace`: files under the workspace root.
 pub async fn list(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
-) -> Result<Json<WorkspaceListing>, RouterError> {
+) -> Result<Json<WorkspaceListing>, ApiError> {
     authorize(&state, &headers)?;
     let root = workspace_root(&state, query.root.as_deref()).await?;
     let limit = query
@@ -238,10 +238,10 @@ pub async fn list(
 
 /// `GET /control/workspace/file?path=...`: one text file (truncated at 256 KiB).
 pub async fn file(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Query(query): Query<FileQuery>,
-) -> Result<Json<WorkspaceFileContent>, RouterError> {
+) -> Result<Json<WorkspaceFileContent>, ApiError> {
     authorize(&state, &headers)?;
     let root = workspace_root(&state, query.root.as_deref()).await?;
     Ok(Json(workspace::read_text(&root, &query.path)?))
@@ -252,9 +252,9 @@ pub async fn file(
 /// The default workspace (and its subdirectories) first, then every allowed
 /// external root (`[agent] workspace_roots` and roots added via `add_root`).
 pub async fn dirs(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
-) -> Result<Json<DirsResponse>, RouterError> {
+) -> Result<Json<DirsResponse>, ApiError> {
     authorize(&state, &headers)?;
     Ok(Json(DirsResponse {
         directories: build_dirs(&state).await?,
@@ -266,10 +266,10 @@ pub async fn dirs(
 /// Authorizes an external directory for sessions and future tool calls, and
 /// persists it in `sessions.db` so it stays selectable across restarts.
 pub async fn add_root(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Json(request): Json<AddRootRequest>,
-) -> Result<Json<AddRootResponse>, RouterError> {
+) -> Result<Json<AddRootResponse>, ApiError> {
     authorize(&state, &headers)?;
     let canonical = workspace::authorize_external_root(&request.path)?;
     state.sessions.add_workspace_root(&canonical).await?;
@@ -280,7 +280,7 @@ pub async fn add_root(
     }))
 }
 
-async fn build_dirs(state: &AppState) -> Result<Vec<WorkspaceDir>, RouterError> {
+async fn build_dirs(state: &AgentState) -> Result<Vec<WorkspaceDir>, ApiError> {
     let root = workspace::resolve_dir(&state.config.data_dir.join("workspace"), "")?;
     let default_canonical = root.canonicalize().ok();
     let mut directories = Vec::new();
@@ -311,13 +311,13 @@ async fn build_dirs(state: &AppState) -> Result<Vec<WorkspaceDir>, RouterError> 
 
 /// `POST /control/workspace/dirs` with `{ "path": "project-a" }`.
 pub async fn create_dir(
-    State(state): State<AppState>,
+    State(state): State<AgentState>,
     headers: HeaderMap,
     Json(request): Json<CreateDirRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>), RouterError> {
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     authorize(&state, &headers)?;
     if request.path.trim().is_empty() {
-        return Err(RouterError::bad_request("`path` must not be empty"));
+        return Err(ApiError::bad_request("`path` must not be empty"));
     }
     let root = workspace::resolve_dir(&state.config.data_dir.join("workspace"), "")?;
     let created = workspace::resolve_dir(&root, request.path.trim())?;
@@ -334,7 +334,7 @@ pub async fn create_dir(
 
 /// The selected workspace: the sandbox root, one of its subdirectories, or an
 /// authorized external directory.
-async fn workspace_root(state: &AppState, root: Option<&str>) -> Result<PathBuf, RouterError> {
+async fn workspace_root(state: &AgentState, root: Option<&str>) -> Result<PathBuf, ApiError> {
     Ok(workspace::resolve_workspace(
         &state.config.data_dir.join("workspace"),
         &state.workspace_roots().await,

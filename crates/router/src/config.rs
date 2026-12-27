@@ -62,8 +62,6 @@ pub struct RouterConfig {
     pub auth_token: Option<String>,
     /// OpenAI-compatible HTTP API (`/v1/*`) behavior.
     pub api: ApiConfig,
-    /// Router-side agent loop and tool permissions.
-    pub agent: AgentConfig,
     /// Small-model task routing (`"model": "auto"`).
     pub routing: RoutingConfig,
     /// External OpenAI / Anthropic compatible upstream providers. Models they
@@ -260,39 +258,10 @@ impl Default for RouterConfig {
             udp_discovery: true,
             auth_token: None,
             api: ApiConfig::default(),
-            agent: AgentConfig::default(),
             routing: RoutingConfig::default(),
             upstreams: Vec::new(),
             log: LogConfig::default(),
             data_dir,
-        }
-    }
-}
-
-/// Router workspace configuration for the console and embedded agent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentConfig {
-    /// Extra directories a session may use as its workspace, besides
-    /// `<data_dir>/workspace`. Absolute paths; the desktop console lists them
-    /// in its workspace selector.
-    pub workspace_roots: Vec<PathBuf>,
-    /// Max automatic retries per model call on transient failures (network,
-    /// timeout, 429/5xx). Default 3 (up to 4 attempts total).
-    pub max_retries: usize,
-    /// First retry backoff in milliseconds (doubles per retry).
-    pub retry_base_delay_ms: u64,
-    /// Backoff ceiling in milliseconds.
-    pub retry_max_delay_ms: u64,
-}
-
-impl Default for AgentConfig {
-    fn default() -> Self {
-        Self {
-            workspace_roots: Vec::new(),
-            max_retries: 3,
-            retry_base_delay_ms: 1000,
-            retry_max_delay_ms: 8000,
         }
     }
 }
@@ -329,16 +298,6 @@ pub struct RoutingConfig {
     pub default_model: String,
     /// Intent → model rules; the first matching rule wins.
     pub rules: Vec<RoutingRule>,
-    /// Small model that attempts requests first in SLM cascade mode.
-    /// Together with `escalation_model` this implements
-    /// `路由器 → SLM 执行 → 验证器 → 失败则升级 LLM`: `"auto"` sessions (and
-    /// sessions explicitly using this SLM) run on `slm_model` first instead of
-    /// being statically assigned straight to a large model. Empty = disabled.
-    pub slm_model: String,
-    /// Stronger LLM that takes over when the verifier rejects the SLM's result
-    /// (broken envelope, repeated tool loop, persistent tool errors, empty or
-    /// placeholder answer). Must also be non-empty for `slm_model` cascade.
-    pub escalation_model: String,
 }
 
 impl Default for RoutingConfig {
@@ -350,20 +309,7 @@ impl Default for RoutingConfig {
             classifier_timeout_secs: 300,
             default_model: String::new(),
             rules: Vec::new(),
-            slm_model: String::new(),
-            escalation_model: String::new(),
         }
-    }
-}
-
-impl RoutingConfig {
-    /// True when both `slm_model` and a distinct `escalation_model` are set.
-    /// Cascade is enabled by these two explicit model settings alone (it does
-    /// not require `enabled = true`, which governs intent-rule routing).
-    pub fn cascade_enabled(&self) -> bool {
-        !self.slm_model.trim().is_empty()
-            && !self.escalation_model.trim().is_empty()
-            && self.slm_model.trim() != self.escalation_model.trim()
     }
 }
 
