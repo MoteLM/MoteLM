@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
+    api::OpenAiJson,
     conversations::store::{
         DEFAULT_TITLE, MessageMeta, MessageStatus, SessionSummary, StoredMessage,
     },
@@ -60,7 +61,7 @@ fn ascending(order: Option<&str>) -> bool {
 /// `POST /v1/conversations`
 pub async fn create_conversation(
     State(state): State<AppState>,
-    Json(request): Json<ConversationCreateRequest>,
+    OpenAiJson(request): OpenAiJson<ConversationCreateRequest>,
 ) -> Response {
     let metadata = match request.metadata.as_ref().map(metadata_value) {
         Some(value) => match normalize_metadata(value) {
@@ -145,7 +146,7 @@ pub async fn get_conversation(State(state): State<AppState>, Path(id): Path<Stri
 pub async fn update_conversation(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<ConversationUpdateRequest>,
+    OpenAiJson(request): OpenAiJson<ConversationUpdateRequest>,
 ) -> Response {
     match state.sessions.get(&id).await {
         Ok(Some(_)) => {}
@@ -199,7 +200,7 @@ pub async fn delete_conversation(
 pub async fn create_items(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Json(request): Json<ItemCreateRequest>,
+    OpenAiJson(request): OpenAiJson<ItemCreateRequest>,
 ) -> Response {
     match state.sessions.get(&id).await {
         Ok(Some(_)) => {}

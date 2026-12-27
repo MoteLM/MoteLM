@@ -13,7 +13,9 @@ pub use async_openai::types::responses::{
     ResponseOutputItemDoneEvent, ResponseStreamEvent, ResponseTextDeltaEvent,
     ResponseTextDoneEvent, Status as ResponseStatus, TextResponseFormatConfiguration,
 };
-pub use async_openai::types::responses::{ResponseCompletedEvent, ResponseUsage};
+pub use async_openai::types::responses::{
+    ResponseCompletedEvent, ResponseUsage, TokenCountsBody, TokenCountsResource,
+};
 
 pub type Stop = StopConfiguration;
 pub const SSE_DONE: &str = "[DONE]";
