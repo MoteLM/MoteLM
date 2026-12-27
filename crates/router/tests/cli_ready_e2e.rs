@@ -117,7 +117,7 @@ async fn ephemeral_ports_propagate_to_pairing_and_model_pull() {
         .expect("server did not become ready in time")
         .expect("server exited before reporting ready");
     let http_port = bound.http.port();
-    let worker_port = bound.worker.expect("worker listener should bind").port();
+    let worker_port = bound.worker.port();
     assert!(http_port > 0, "HTTP listener must resolve port 0");
     assert!(worker_port > 0, "worker listener must resolve port 0");
 
@@ -342,6 +342,164 @@ file = true
         has_non_empty_log,
         "rolling file logging must remain active under {}",
         log_dir.display()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn run_with_ready_fails_when_port_equals_worker_port() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let conflict_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let dir = temp_dir("same-port");
+    let mut config = RouterConfig {
+        bind: "127.0.0.1".into(),
+        port: conflict_port,
+        worker_port: conflict_port,
+        tls: false,
+        mdns: false,
+        udp_discovery: false,
+        data_dir: dir.clone(),
+        repo: RepoConfig {
+            path: dir.join("repo"),
+            max_size_gb: 1,
+            local_dirs: Vec::new(),
+        },
+        ..RouterConfig::default()
+    };
+    config.local_worker.enabled = false;
+    config.kb.local_embedding = false;
+    config.kb.auto_download_embedding_model = false;
+    config.log.file = false;
+
+    let ready_called = Arc::new(AtomicBool::new(false));
+    let ready_flag = ready_called.clone();
+    let err = server::run_with_ready(config, move |_| {
+        ready_flag.store(true, Ordering::SeqCst);
+        Ok(())
+    })
+    .await
+    .expect_err("matching non-zero port and worker_port must fail startup");
+    assert!(
+        err.to_string().contains("worker_port"),
+        "unexpected error: {err:#}"
+    );
+    assert!(
+        !ready_called.load(Ordering::SeqCst),
+        "on_ready must not fire when port equals worker_port"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn run_with_ready_fails_when_worker_port_is_already_bound() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let worker_port = occupied.local_addr().unwrap().port();
+
+    let dir = temp_dir("worker-port-busy");
+    let mut config = RouterConfig {
+        bind: "127.0.0.1".into(),
+        port: 0,
+        worker_port,
+        tls: false,
+        mdns: false,
+        udp_discovery: false,
+        data_dir: dir.clone(),
+        repo: RepoConfig {
+            path: dir.join("repo"),
+            max_size_gb: 1,
+            local_dirs: Vec::new(),
+        },
+        ..RouterConfig::default()
+    };
+    config.local_worker.enabled = false;
+    config.kb.local_embedding = false;
+    config.kb.auto_download_embedding_model = false;
+    config.log.file = false;
+
+    let ready_called = Arc::new(AtomicBool::new(false));
+    let ready_flag = ready_called.clone();
+    let err = server::run_with_ready(config, move |_| {
+        ready_flag.store(true, Ordering::SeqCst);
+        Ok(())
+    })
+    .await
+    .expect_err("busy worker_port must fail startup");
+    assert!(
+        err.to_string().contains("bind worker listener"),
+        "unexpected error: {err:#}"
+    );
+    assert!(
+        !ready_called.load(Ordering::SeqCst),
+        "on_ready must not fire when worker listener fails to bind"
+    );
+
+    drop(occupied);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_binary_exits_without_ready_json_on_worker_port_conflict() {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let conflict_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let dir = temp_dir("cli-port-conflict");
+    std::fs::write(
+        dir.join("config.toml"),
+        format!(
+            r#"
+worker_port = {conflict_port}
+mdns = false
+udp_discovery = false
+
+[local_worker]
+enabled = false
+
+[kb]
+local_embedding = false
+auto_download_embedding_model = false
+
+[log]
+level = "info"
+file = false
+"#
+        ),
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_bicycle-router"))
+        .args([
+            "--bind",
+            &format!("127.0.0.1:{conflict_port}"),
+            "--data-dir",
+            dir.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run bicycle-router");
+
+    assert!(
+        !output.status.success(),
+        "expected non-zero exit status on port == worker_port"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "stdout must stay empty when startup fails, got: {:?}",
+        String::from_utf8_lossy(&output.stdout)
     );
 
     let _ = std::fs::remove_dir_all(&dir);

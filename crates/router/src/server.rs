@@ -6,7 +6,9 @@
 
 use std::{
     net::SocketAddr,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context as TaskContext, Poll, ready},
     time::Duration,
 };
 
@@ -45,8 +47,39 @@ use crate::{
 pub struct BoundAddrs {
     /// Actual HTTP API socket address (OS-assigned port when configured as `0`).
     pub http: SocketAddr,
-    /// Actual worker gRPC socket address, when the worker listener bound.
-    pub worker: Option<SocketAddr>,
+    /// Actual worker gRPC socket address (OS-assigned port when configured as `0`).
+    pub worker: SocketAddr,
+}
+
+/// Incoming TCP stream adapter that enables `TCP_NODELAY` on every accepted
+/// socket so small gRPC frames are not delayed by Nagle's algorithm when using
+/// `tonic::transport::Server::serve_with_incoming`.
+struct TcpNodelayIncoming {
+    inner: TcpListenerStream,
+}
+
+impl TcpNodelayIncoming {
+    fn new(listener: tokio::net::TcpListener) -> Self {
+        Self {
+            inner: TcpListenerStream::new(listener),
+        }
+    }
+}
+
+impl tokio_stream::Stream for TcpNodelayIncoming {
+    type Item = std::io::Result<tokio::net::TcpStream>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
+        let item = ready!(Pin::new(&mut self.inner).poll_next(cx));
+        Poll::Ready(item.map(|res| {
+            res.map(|stream| {
+                if let Err(err) = stream.set_nodelay(true) {
+                    tracing::warn!(%err, "failed to set TCP_NODELAY on worker connection");
+                }
+                stream
+            })
+        }))
+    }
 }
 
 /// Single-line machine-readable readiness payload emitted on `stdout` by
@@ -163,6 +196,12 @@ where
 
     // Bind listeners before constructing advertised info, model pull URLs and
     // AppState so ephemeral port `0` resolves to the OS-assigned port everywhere.
+    if config.port != 0 && config.port == config.worker_port {
+        anyhow::bail!(
+            "HTTP port and worker_port must differ when non-zero (both are {})",
+            config.port
+        );
+    }
     let http_bind_addr: SocketAddr = format!("{}:{}", config.bind, config.port)
         .parse()
         .context("invalid bind address")?;
@@ -177,20 +216,13 @@ where
     let worker_bind_addr: SocketAddr = format!("{}:{}", config.bind, config.worker_port)
         .parse()
         .context("invalid worker address")?;
-    let worker_listener = match tokio::net::TcpListener::bind(worker_bind_addr).await {
-        Ok(listener) => {
-            let actual = listener
-                .local_addr()
-                .context("read worker listener local address")?;
-            config.worker_port = actual.port();
-            Some((listener, actual))
-        }
-        Err(err) => {
-            tracing::error!(%worker_bind_addr, %err, "worker link failed to bind");
-            None
-        }
-    };
-    let worker_addr = worker_listener.as_ref().map(|(_, addr)| *addr);
+    let worker_listener = tokio::net::TcpListener::bind(worker_bind_addr)
+        .await
+        .with_context(|| format!("bind worker listener on {worker_bind_addr}"))?;
+    let worker_addr = worker_listener
+        .local_addr()
+        .context("read worker listener local address")?;
+    config.worker_port = worker_addr.port();
 
     // Clone the identity out of the lock: a MutexGuard held across an await
     // makes the whole future non-Send, which breaks the Tauri runtime spawn.
@@ -261,37 +293,35 @@ where
     let workers = worker_link.connections.clone();
     let worker_server = worker_link.into_server();
     let tls_identity = config.tls.then_some(tls_identity);
-    if let Some((worker_listener, worker_addr)) = worker_listener {
-        tokio::spawn(async move {
-            tracing::info!(%worker_addr, tls = tls_identity.is_some(), "worker link listening (grpc)");
-            let mut builder = tonic::transport::Server::builder();
-            if let Some(identity) = &tls_identity {
-                let tls = tonic::transport::ServerTlsConfig::new().identity(
-                    tonic::transport::Identity::from_pem(&identity.cert_pem, &identity.key_pem),
-                );
-                builder = match builder.tls_config(tls) {
-                    Ok(builder) => builder,
-                    Err(err) => {
-                        tracing::error!(%err, "invalid worker TLS config");
-                        return;
-                    }
-                };
-            }
-            if let Err(err) = builder
-                .add_service(worker_server)
-                .serve_with_incoming(TcpListenerStream::new(worker_listener))
-                .await
-            {
-                tracing::error!(%err, "worker link stopped");
-            }
-        });
-    }
+    tokio::spawn(async move {
+        tracing::info!(%worker_addr, tls = tls_identity.is_some(), "worker link listening (grpc)");
+        let mut builder = tonic::transport::Server::builder();
+        if let Some(identity) = &tls_identity {
+            let tls = tonic::transport::ServerTlsConfig::new().identity(
+                tonic::transport::Identity::from_pem(&identity.cert_pem, &identity.key_pem),
+            );
+            builder = match builder.tls_config(tls) {
+                Ok(builder) => builder,
+                Err(err) => {
+                    tracing::error!(%err, "invalid worker TLS config");
+                    return;
+                }
+            };
+        }
+        if let Err(err) = builder
+            .add_service(worker_server)
+            .serve_with_incoming(TcpNodelayIncoming::new(worker_listener))
+            .await
+        {
+            tracing::error!(%err, "worker link stopped");
+        }
+    });
 
     // Dedicated local embedding worker for the knowledge base. Unlike chat,
     // embeddings run locally by default so building a knowledge base never
     // depends on a phone being online.
     #[cfg(feature = "local-embeddings")]
-    if worker_addr.is_some() && config.local_worker.enabled && config.kb.local_embedding {
+    if config.local_worker.enabled && config.kb.local_embedding {
         crate::control::nodes::local_worker::spawn_embedding_node(
             &config,
             &registry,
@@ -324,8 +354,7 @@ where
     // once it is online and the GGUF is present, so the first document upload
     // does not pay cold model-load latency. Best-effort: never blocks startup.
     #[cfg(feature = "local-embeddings")]
-    if worker_addr.is_some() && state.config.local_worker.enabled && state.config.kb.local_embedding
-    {
+    if state.config.local_worker.enabled && state.config.kb.local_embedding {
         let warm_state = state.clone();
         tokio::spawn(async move {
             let model_id = warm_state
@@ -477,5 +506,18 @@ mod tests {
         assert_eq!(event.host, "::1");
         assert_eq!(event.port, 45678);
         assert_eq!(event.protocol_version, PROTOCOL_VERSION);
+    }
+
+    #[tokio::test]
+    async fn tcp_nodelay_incoming_enables_nodelay_on_accepted_streams() {
+        use tokio_stream::StreamExt as _;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut incoming = TcpNodelayIncoming::new(listener);
+
+        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let accepted = incoming.next().await.unwrap().unwrap();
+        assert!(accepted.nodelay().unwrap());
     }
 }
