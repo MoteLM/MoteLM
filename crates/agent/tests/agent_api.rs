@@ -152,6 +152,7 @@ struct MockRouterState {
     replies: Mutex<VecDeque<String>>,
     requests: Mutex<Vec<RecordedRequest>>,
     slow_stream: bool,
+    stream_started: AtomicBool,
     disconnected: AtomicBool,
 }
 
@@ -204,6 +205,7 @@ async fn mock_chat(
                     state.disconnected.store(true, Ordering::Relaxed);
                     return;
                 }
+                state.stream_started.store(true, Ordering::Release);
                 tokio::time::sleep(Duration::from_millis(40)).await;
             }
         });
@@ -279,6 +281,7 @@ impl MockRouter {
             replies: Mutex::new(replies.iter().map(|reply| (*reply).to_owned()).collect()),
             requests: Mutex::new(Vec::new()),
             slow_stream,
+            stream_started: AtomicBool::new(false),
             disconnected: AtomicBool::new(false),
         });
         let app = Router::new()
@@ -302,6 +305,10 @@ impl MockRouter {
 
     async fn start_slow() -> Self {
         Self::start_with(&[], true).await
+    }
+
+    fn stream_started(&self) -> bool {
+        self.state.stream_started.load(Ordering::Acquire)
     }
 
     fn disconnected(&self) -> bool {
@@ -760,8 +767,16 @@ async fn stop_cancels_inflight_turn_and_disconnects_router_stream() {
         .await
     });
 
-    // Let the turn start and stream at least one token before stopping.
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Wait until the slow Router stream is actually emitting before stopping.
+    let mut started = false;
+    for _ in 0..250 {
+        if router.stream_started() {
+            started = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(started, "slow Router stream never started");
     let mut stopped = false;
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -793,7 +808,7 @@ async fn stop_cancels_inflight_turn_and_disconnects_router_stream() {
     // Dropping the provider completion stream closes the HTTP connection, and
     // the mock Router observes the client disconnect.
     let mut disconnected = false;
-    for _ in 0..100 {
+    for _ in 0..500 {
         if router.disconnected() {
             disconnected = true;
             break;
