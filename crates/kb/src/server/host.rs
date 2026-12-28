@@ -1,4 +1,4 @@
-//! [`KbHost`] implementation backed by the local Router `/v1` HTTP API.
+﻿//! [`KbHost`] implementation backed by the local Router `/v1` HTTP API.
 //!
 //! The knowledge base service never touches Router internals: model catalog
 //! lookups come from `GET /v1/models?all=true`, embeddings from
@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use bicycle_kb::service::{
+use crate::service::{
     KbGeneration, KbHost, KbPumpEvent, KbRouteDecision, KbRouteError, KbUpstreamError,
 };
 use bicycle_protocol::{
@@ -23,7 +23,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
 
-use crate::config::KbConfig;
+use super::config::KbConfig;
 
 /// Running HTTP SSE generation adapted to [`KbGeneration`].
 pub struct HttpKbGeneration {
@@ -83,7 +83,7 @@ impl HttpKbHost {
         if !self.api_key.is_empty() {
             builder = builder.header("authorization", format!("Bearer {}", self.api_key));
         }
-        let trace_id = crate::trace::current();
+        let trace_id = super::trace::current();
         let trace_id = if trace_id.trim().is_empty() {
             bicycle_protocol::session::new_request_id()
         } else {

@@ -1,5 +1,7 @@
 //! Knowledge base service API against a mock Router `/v1` HTTP server.
 
+#![cfg(feature = "service")]
+
 use std::{
     path::PathBuf,
     sync::{
@@ -18,7 +20,7 @@ use axum::{
     routing::{get, post},
 };
 use bicycle_kb::KbStore;
-use bicycle_kb_service::{
+use bicycle_kb::server::{
     api::build_router, config::KbConfig, host::HttpKbHost, state::KbState, token::KbToken,
 };
 use serde_json::{Value, json};

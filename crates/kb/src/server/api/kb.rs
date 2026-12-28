@@ -7,7 +7,7 @@ use axum::{
 };
 use axum_extra::extract::Query;
 
-use bicycle_kb::{
+use crate::{
     KbChunk, KbCollection, KbDocument,
     service::{
         self, AddDocumentRequest, ChunkQuery, CreateCollectionRequest, KbQueryRequest,
@@ -15,10 +15,8 @@ use bicycle_kb::{
     },
 };
 
-use crate::{
-    api::{KbApiError, authorize},
-    state::KbState,
-};
+use super::{KbApiError, authorize};
+use super::super::state::KbState;
 
 async fn refresh_catalog(state: &KbState) {
     if let Err(err) = state.host.refresh_catalog().await {

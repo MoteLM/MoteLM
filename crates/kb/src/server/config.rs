@@ -1,4 +1,4 @@
-//! Knowledge base service configuration (`~/.bicycle/kb.toml`).
+﻿//! Knowledge base service configuration (`~/.bicycle/kb.toml`).
 
 use std::path::{Path, PathBuf};
 

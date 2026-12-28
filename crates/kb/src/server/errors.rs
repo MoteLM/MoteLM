@@ -1,11 +1,11 @@
-//! HTTP error envelopes for the knowledge base service.
+﻿//! HTTP error envelopes for the knowledge base service.
 
 use axum::{
     Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use bicycle_kb::{
+use crate::{
     KbError,
     service::{KbServiceError, KbUpstreamError},
 };

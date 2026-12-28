@@ -478,7 +478,7 @@ name = "bicycle-desktop"
 version = "0.1.0"
 dependencies = [
  "bicycle-agent",
- "bicycle-kb-service",
+ "bicycle-kb",
  "bicycle-router",
  "serde",
  "tauri",
@@ -493,28 +493,16 @@ dependencies = [
 name = "bicycle-kb"
 version = "0.1.0"
 dependencies = [
- "bicycle-protocol",
- "serde",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "bicycle-kb-service"
-version = "0.1.0"
-dependencies = [
  "anyhow",
  "axum",
  "axum-extra",
- "bicycle-kb",
  "bicycle-protocol",
  "clap",
  "futures-util",
  "reqwest",
  "serde",
  "serde_json",
+ "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",

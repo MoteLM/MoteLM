@@ -1,4 +1,4 @@
-//! Independent bearer token guarding the knowledge base service API.
+﻿//! Independent bearer token guarding the knowledge base service API.
 
 use std::{
     fmt,

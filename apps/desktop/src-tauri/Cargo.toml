@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 bicycle-agent = { workspace = true }
-bicycle-kb-service = { workspace = true }
+bicycle-kb = { workspace = true, features = ["service"] }
 bicycle-router = { workspace = true }
 serde = { workspace = true }
 tauri = { workspace = true }

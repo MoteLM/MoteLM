@@ -1,13 +1,13 @@
-//! Shared knowledge base service state injected into HTTP handlers.
+﻿//! Shared knowledge base service state injected into HTTP handlers.
 
 use std::sync::Arc;
 
-use bicycle_kb::{
+use crate::{
     KbStore,
     service::{KbContext, KbServiceConfig},
 };
 
-use crate::{config::KbConfig, host::HttpKbHost, token::KbToken};
+use super::{config::KbConfig, host::HttpKbHost, token::KbToken};
 
 #[derive(Clone)]
 pub struct KbState {

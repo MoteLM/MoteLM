@@ -1,4 +1,4 @@
-//! Per-request correlation id propagated from the HTTP layer down to workers.
+﻿//! Per-request correlation id propagated from the HTTP layer down to workers.
 //!
 //! The HTTP middleware stores the request's `x-request-id` in a tokio
 //! task-local; domain dispatch reads it when it builds a worker `RouterMessage`

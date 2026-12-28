@@ -12,9 +12,9 @@ use bicycle_agent::{
     server as agent_server,
     token::AgentToken,
 };
-use bicycle_kb_service::{
+use bicycle_kb::server::{
+    self as kb_server,
     config::{KB_CONFIG_FILE_NAME, KbConfig},
-    server as kb_server,
     token::KbToken,
 };
 use bicycle_router::{

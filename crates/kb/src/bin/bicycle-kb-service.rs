@@ -2,9 +2,10 @@
 
 use std::{net::SocketAddr, path::PathBuf};
 
-use bicycle_kb_service::{
+use bicycle_kb::server::{
+    self,
     config::{KB_CONFIG_FILE_NAME, KbConfig, default_kb_config_path},
-    server::{self, ReadyEvent},
+    ReadyEvent,
 };
 use clap::Parser;
 use tracing_subscriber::EnvFilter;

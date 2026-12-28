@@ -1,8 +1,8 @@
-//! HTTP transport adapters for the knowledge base service.
+﻿//! HTTP transport adapters for the knowledge base service.
 
 pub mod kb;
 
-pub use crate::errors::KbApiError;
+pub use super::errors::KbApiError;
 
 use axum::{
     Json, Router,
@@ -22,7 +22,7 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use crate::{config::KbConfig, state::KbState};
+use super::{config::KbConfig, state::KbState};
 
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -123,7 +123,7 @@ async fn request_trace_id(request: Request<Body>, next: axum::middleware::Next) 
         })
         .unwrap_or_default()
         .to_owned();
-    crate::trace::scope(request_id, next.run(request)).await
+    super::trace::scope(request_id, next.run(request)).await
 }
 
 fn panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> Response {
@@ -133,7 +133,7 @@ fn panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> Response {
         .or_else(|| err.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("unknown panic");
     tracing::error!(%message, "KB HTTP handler panicked");
-    crate::errors::control_error(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
+    super::errors::control_error(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
 }
 
 fn cors_layer(config: &KbConfig) -> CorsLayer {

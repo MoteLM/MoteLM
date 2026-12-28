@@ -1,14 +1,14 @@
-//! Knowledge base service bootstrap shared by the standalone binary and the
+﻿//! Knowledge base service bootstrap shared by the standalone binary and the
 //! desktop host.
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use bicycle_kb::KbStore;
+use crate::KbStore;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
+use super::{
     api::build_router, config::KbConfig, host::HttpKbHost, state::KbState, token::KbToken,
 };
 
@@ -69,7 +69,7 @@ where
         .await
         .context("create kb data dir")?;
     let store = Arc::new(
-        KbStore::open(config.data_dir.join(bicycle_kb::DB_FILE))
+        KbStore::open(config.data_dir.join(crate::DB_FILE))
             .await
             .context("open knowledge base")?,
     );
