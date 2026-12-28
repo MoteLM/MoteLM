@@ -1,0 +1,47 @@
+[package]
+name = "bicycle-agent"
+description = "PC-side Agent service: desktop chat sessions, agent profiles, workspace sandbox and HTTP provider to the Router /v1 API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "bicycle_agent"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bicycle-agent"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+axum-extra = { workspace = true }
+base64 = { workspace = true }
+bicycle-llm = { workspace = true, features = ["store"] }
+bicycle-protocol = { workspace = true }
+clap = { workspace = true }
+futures-util = "0.3"
+hex = { workspace = true }
+rand = { workspace = true }
+reqwest = { workspace = true, features = ["json", "stream"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+tokio-util = { workspace = true }
+toml = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+
+[[test]]
+name = "agent_api"
+path = "tests/agent_api.rs"

@@ -8,12 +8,13 @@ use std::{convert::Infallible, time::Duration};
 use axum::{
     Json,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
 };
+use base64::Engine as _;
 use bicycle_protocol::{
     openai::{
         self, ChatChoice, ChatCompletionChunk, ChatCompletionMessageToolCalls,
@@ -42,6 +43,7 @@ use crate::{
 /// OpenAI-compatible chat completions backed by a connected worker.
 pub async fn chat_completions(
     State(state): State<AppState>,
+    headers: HeaderMap,
     OpenAiJson(mut req): OpenAiJson<CreateChatCompletionRequest>,
 ) -> Response {
     // `"model": "auto"` is resolved before validation: a policy may point the
@@ -188,6 +190,39 @@ pub async fn chat_completions(
             Some("invalid_parameter"),
         );
     }
+    // Interior grammar header used by the PC Agent to keep the tool-envelope
+    // decoding constrained over standard `/v1` HTTP.
+    let header_grammar = match headers
+        .get("x-bicycle-grammar-gbnf")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(encoded) => match base64::engine::general_purpose::STANDARD.decode(encoded) {
+            Ok(bytes) => match String::from_utf8(bytes) {
+                Ok(grammar) => Some(grammar),
+                Err(_) => {
+                    return openai_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_request_error",
+                        "x-bicycle-grammar-gbnf must be base64-encoded UTF-8.",
+                        None,
+                        Some("invalid_parameter"),
+                    );
+                }
+            },
+            Err(_) => {
+                return openai_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "x-bicycle-grammar-gbnf must be base64-encoded UTF-8.",
+                    None,
+                    Some("invalid_parameter"),
+                );
+            }
+        },
+        None => None,
+    };
     let grammar = if tools_enabled {
         Some(grammar::router_tool_grammar(
             &tool_specs,
@@ -195,13 +230,22 @@ pub async fn chat_completions(
             allow_parallel,
         ))
     } else {
-        response_grammar
+        header_grammar.or(response_grammar)
     };
 
-    // `prompt_cache_key` (then `user`) pins a persisted session; unkeyed
-    // requests are stateless (no shared lock, no session rows).
-    let affinity = req.prompt_cache_key.clone().or_else(|| user_field(&req));
-    let explicit_session = affinity.is_some();
+    // Standard OpenAI affinity keys (`prompt_cache_key`, then `user`) pin a
+    // persisted Router session; the Agent's optional internal
+    // `x-bicycle-affinity` header only binds scheduler/KV affinity without
+    // creating or replaying Router history.
+    let standard_affinity = req.prompt_cache_key.clone().or_else(|| user_field(&req));
+    let bicycle_affinity = headers
+        .get("x-bicycle-affinity")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let explicit_session = standard_affinity.is_some();
+    let affinity = standard_affinity.or(bicycle_affinity);
     let ttft = Duration::from_secs(state.config.api.ttft_timeout_secs);
     let token_timeout = Duration::from_secs(state.config.api.token_timeout_secs);
     let session_id = affinity
@@ -320,16 +364,19 @@ pub async fn chat_completions(
         }
     };
     recorder.set_device(&dispatched.device_id);
-    if !explicit_session {
-        // Stateless requests do not retain cross-request scheduler affinity.
+    if affinity.is_none() {
+        // Truly unkeyed requests do not retain cross-request scheduler affinity.
         state.scheduler.lock().await.release_session(&session_id);
     }
+    let device_id = dispatched.device_id;
     let generation = dispatched.generation;
+    let request_id = generation.request_id.clone();
 
-    let id = format!("chatcmpl-{}", generation.request_id);
+    let id = format!("chatcmpl-{request_id}");
+    let placement_model = model.clone();
     let created = bicycle_protocol::time::now_unix();
     if streaming {
-        if tools_enabled {
+        let response = if tools_enabled {
             stream_tool_response(
                 generation,
                 id,
@@ -353,44 +400,84 @@ pub async fn chat_completions(
                 token_timeout,
                 session_guard,
             )
-        }
+        };
+        with_placement_headers(response, &device_id, &placement_model, &request_id)
     } else {
-        match collect_completion(generation, stop, ttft, token_timeout, &mut recorder).await {
-            Ok(mut completion) => {
-                let mut tool_calls = None;
-                if tools_enabled {
-                    match tools::parse_tool_reply(&completion.text, allow_parallel) {
-                        Some(ToolReply::Final(content)) => completion.text = content,
-                        Some(ToolReply::Tools(calls)) => {
-                            tool_calls = Some(
-                                calls
-                                    .iter()
-                                    .map(|c| tools::tool_call(&c.name, &c.arguments))
-                                    .collect(),
-                            );
-                            completion.finish = OpenAiFinish::ToolCalls;
+        let response =
+            match collect_completion(generation, stop, ttft, token_timeout, &mut recorder).await {
+                Ok(mut completion) => {
+                    let mut tool_calls = None;
+                    if tools_enabled {
+                        match tools::parse_tool_reply(&completion.text, allow_parallel) {
+                            Some(ToolReply::Final(content)) => completion.text = content,
+                            Some(ToolReply::Tools(calls)) => {
+                                tool_calls = Some(
+                                    calls
+                                        .iter()
+                                        .map(|c| tools::tool_call(&c.name, &c.arguments))
+                                        .collect(),
+                                );
+                                completion.finish = OpenAiFinish::ToolCalls;
+                            }
+                            // Grammar-constrained output should always parse;
+                            // an unconstrained worker reply is passed through.
+                            None => {}
                         }
-                        // Grammar-constrained output should always parse;
-                        // an unconstrained worker reply is passed through.
-                        None => {}
                     }
+                    let mut response = openai::chat_completion_response(&id, &model, created);
+                    response.choices.push(ChatChoice {
+                        index: 0,
+                        message: openai::assistant_message(
+                            (tool_calls.is_none()).then_some(completion.text),
+                            tool_calls,
+                        ),
+                        finish_reason: Some(completion.finish),
+                        logprobs: None,
+                    });
+                    response.usage = completion.usage;
+                    Json(response).into_response()
                 }
-                let mut response = openai::chat_completion_response(&id, &model, created);
-                response.choices.push(ChatChoice {
-                    index: 0,
-                    message: openai::assistant_message(
-                        (tool_calls.is_none()).then_some(completion.text),
-                        tool_calls,
-                    ),
-                    finish_reason: Some(completion.finish),
-                    logprobs: None,
-                });
-                response.usage = completion.usage;
-                Json(response).into_response()
-            }
-            Err(response) => response,
+                Err(response) => response,
+            };
+        if response.status().is_success() {
+            with_placement_headers(response, &device_id, &placement_model, &request_id)
+        } else {
+            response
         }
     }
+}
+
+/// Attach optional interior placement headers describing which worker served
+/// the request. Standard OpenAI clients simply ignore them.
+fn with_placement_headers(
+    mut response: Response,
+    device_id: &str,
+    model: &str,
+    request_id: &str,
+) -> Response {
+    let insert = |response: &mut Response, name: HeaderName, value: &str| {
+        if !value.is_empty()
+            && let Ok(value) = HeaderValue::from_str(value)
+        {
+            response.headers_mut().insert(name, value);
+        }
+    };
+    insert(
+        &mut response,
+        HeaderName::from_static("x-bicycle-device-id"),
+        device_id,
+    );
+    insert(
+        &mut response,
+        HeaderName::from_static("x-bicycle-model-id"),
+        model,
+    );
+    insert(
+        &mut response,
+        HeaderName::from_static("x-bicycle-request-id"),
+        request_id,
+    );
+    response
 }
 
 /// Prepend stored history to the messages sent by the client.
@@ -574,7 +661,25 @@ fn stream_tool_response(
         }
 
         'stream: loop {
-            match chat::next_event(&mut generation, timeout).await {
+            let event = tokio::select! {
+                biased;
+                // SSE client disconnected: drop the generation so the worker
+                // receives Stop and generation is cancelled promptly.
+                _ = tx.closed() => {
+                    recorder
+                        .finish(
+                            &recorded_text,
+                            MessageStatus::Partial,
+                            "cancelled",
+                            None,
+                            None,
+                        )
+                        .await;
+                    return;
+                }
+                event = chat::next_event(&mut generation, timeout) => event,
+            };
+            match event {
                 PumpEvent::Started { .. } => timeout = token_timeout,
                 PumpEvent::Token(token) => {
                     timeout = token_timeout;
@@ -892,7 +997,19 @@ fn stream_response(
             .await;
 
         loop {
-            match chat::next_event(&mut generation, timeout).await {
+            let event = tokio::select! {
+                biased;
+                // SSE client disconnected: drop the generation so the worker
+                // receives Stop and generation is cancelled promptly.
+                _ = tx.closed() => {
+                    recorder
+                        .finish(&emitted, MessageStatus::Partial, "cancelled", None, None)
+                        .await;
+                    break;
+                }
+                event = chat::next_event(&mut generation, timeout) => event,
+            };
+            match event {
                 PumpEvent::Started { .. } => timeout = token_timeout,
                 PumpEvent::Token(token) => {
                     timeout = token_timeout;

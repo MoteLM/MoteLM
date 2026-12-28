@@ -140,7 +140,8 @@ async fn fixture_full(
     let repo_root = dir.join("repo");
     common::install_repo_model(&repo_root, MODEL);
     common::install_repo_model(&repo_root, ALT);
-    // Inline chat template on ALT for `/apply-template` manifest resolution.
+    // Inline manifest metadata is still reported by `/props`; rendering itself
+    // is intentionally unsupported at the Router.
     let manifest_path = repo_root.join("models").join(ALT).join("manifest.json");
     let mut manifest: Value =
         serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
@@ -211,7 +212,6 @@ async fn fixture_full(
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
-        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
     });
     Fixture { app, prompts, dir }
 }
@@ -804,35 +804,23 @@ async fn native_embeddings_rerank_and_token_endpoints() {
         json!("\"query\" must be provided")
     );
 
-    // apply-template from inline body and from manifest on ALT.
-    let (status, body) = call_json(
-        &f.app,
-        "POST",
-        "/apply-template",
-        Some(API_KEY),
-        Some(json!({
+    // apply-template is intentionally unsupported: templates live on workers.
+    for body in [
+        json!({
             "model": ALT,
             "messages": [{"role": "user", "content": "Hello"}],
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["prompt"], json!("user:Hello\n"));
-
-    let (status, body) = call_json(
-        &f.app,
-        "POST",
-        "/apply-template",
-        Some(API_KEY),
-        Some(json!({
+        }),
+        json!({
             "model": MODEL,
             "messages": [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
             "chat_template": "{% for m in messages %}[{{ m.role }}]{{ m.content }}{% endfor %}",
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["prompt"], json!("[system]sys[user]hi"));
+        }),
+    ] {
+        let (status, body) =
+            call_json(&f.app, "POST", "/apply-template", Some(API_KEY), Some(body)).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+        assert_eq!(body["error"]["type"], json!("not_supported_error"));
+    }
 
     // tokenize / detokenize honest responses.
     let (status, body) =

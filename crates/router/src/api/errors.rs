@@ -9,30 +9,20 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use bicycle_kb::{
-    KbError,
-    service::{KbServiceError, KbUpstreamError},
-};
 use bicycle_protocol::{openai::ErrorResponse, v1::ErrorCode};
 use serde::Serialize;
 
-#[cfg(feature = "builtin-agent")]
-use crate::conversations::service::SendMessageError;
 use crate::{
     control::{
         access::api_keys::ApiKeyError, access::pairing::PairingError,
         models::downloader::DownloadError, nodes::registry::RegistryError,
         nodes::scheduler::RouteError, nodes::worker_link::LinkError,
     },
-    conversations::store::SessionError,
     inference::{
         chat::{AggregateError, ChatError},
         embeddings::EmbedError,
     },
-    workspace::WorkspaceError,
 };
-#[cfg(feature = "builtin-agent")]
-use bicycle_llm::agent::store::AgentError;
 
 /// Console wire envelope: `{"error": "..."}`.
 #[derive(Debug, Clone, Serialize)]
@@ -347,25 +337,6 @@ impl IntoResponse for DownloadError {
     }
 }
 
-pub(crate) fn kb_error_into_response(err: KbError) -> Response {
-    match err {
-        KbError::CollectionNotFound(id) => control_error(
-            StatusCode::NOT_FOUND,
-            format!("collection {id:?} not found"),
-        ),
-        KbError::DocumentNotFound(id) => {
-            control_error(StatusCode::NOT_FOUND, format!("document {id:?} not found"))
-        }
-        KbError::DimensionMismatch { expected, got } => control_error(
-            StatusCode::BAD_REQUEST,
-            format!("embedding dimension mismatch: expected {expected}, got {got}"),
-        ),
-        KbError::Db(err) => internal(err),
-        KbError::Migrate(err) => internal(err),
-        KbError::Io(err) => internal(err),
-    }
-}
-
 /// API key store failure on `/control/api-keys` (keeps its OpenAI-shaped body).
 impl IntoResponse for ApiKeyError {
     fn into_response(self) -> Response {
@@ -387,147 +358,6 @@ impl IntoResponse for ApiKeyError {
             }
         }
     }
-}
-
-/// Message-turn failure on `POST /control/sessions/{id}/messages`.
-#[cfg(feature = "builtin-agent")]
-impl IntoResponse for SendMessageError {
-    fn into_response(self) -> Response {
-        let status = match self {
-            SendMessageError::Dispatch(err) => return control_chat_error(err),
-            SendMessageError::Store(err) => return internal(err),
-            SendMessageError::SessionNotFound(_) | SendMessageError::ModelNotFound(_) => {
-                StatusCode::NOT_FOUND
-            }
-            SendMessageError::SessionBusy => StatusCode::CONFLICT,
-            SendMessageError::EmptyContent
-            | SendMessageError::ModelRequired
-            | SendMessageError::Workspace(_) => StatusCode::BAD_REQUEST,
-        };
-        control_error(status, self.to_string())
-    }
-}
-
-/// Status mapping for `ChatError` on the console session stream (404 offline).
-#[cfg(feature = "builtin-agent")]
-fn control_chat_error(err: ChatError) -> Response {
-    let status = match &err {
-        ChatError::Worker { code, .. } => match ErrorCode::try_from(*code) {
-            Ok(ErrorCode::ContextOverflow | ErrorCode::Protocol) => StatusCode::BAD_REQUEST,
-            Ok(ErrorCode::ModelNotPresent) => StatusCode::NOT_FOUND,
-            Ok(ErrorCode::QueueFull) => StatusCode::TOO_MANY_REQUESTS,
-            _ => StatusCode::SERVICE_UNAVAILABLE,
-        },
-        ChatError::Route(
-            RouteError::NoWorkerForModel(_)
-            | RouteError::AllWorkersUnhealthy(_)
-            | RouteError::AllWorkersBusy(_),
-        ) => StatusCode::SERVICE_UNAVAILABLE,
-        ChatError::Link(LinkError::Offline(_)) => StatusCode::NOT_FOUND,
-        ChatError::Link(LinkError::Busy(_)) => StatusCode::TOO_MANY_REQUESTS,
-        ChatError::Load(_) => StatusCode::SERVICE_UNAVAILABLE,
-        ChatError::LoadTimeout | ChatError::Timeout => StatusCode::GATEWAY_TIMEOUT,
-        ChatError::Disconnected => StatusCode::BAD_GATEWAY,
-    };
-    control_error(status, err.to_string())
-}
-
-/// Map a domain [`KbServiceError`] onto the wire envelope used by KB endpoints.
-///
-/// Both `/v1/kb/query` and `/control/kb/query` historically returned the
-/// OpenAI-shaped query errors; control management endpoints return
-/// `ControlError` for validation and the chat mapping for worker embeds.
-pub(crate) fn kb_service_error_into_response(err: KbServiceError) -> Response {
-    match err {
-        KbServiceError::InvalidInput {
-            message,
-            param,
-            code,
-        } => match (param, code) {
-            (None, None) => control_error(StatusCode::BAD_REQUEST, message),
-            (param, code) => openai_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
-                message,
-                param,
-                code,
-            ),
-        },
-        KbServiceError::ModelNotFound { model, openai } => {
-            let message = format!("The model `{model}` does not exist.");
-            if openai {
-                openai_error(
-                    StatusCode::NOT_FOUND,
-                    "invalid_request_error",
-                    message,
-                    Some("model"),
-                    Some("model_not_found"),
-                )
-            } else {
-                control_error(StatusCode::NOT_FOUND, message)
-            }
-        }
-        KbServiceError::CollectionNotFound { message, openai } => {
-            if openai {
-                openai_error(
-                    StatusCode::NOT_FOUND,
-                    "invalid_request_error",
-                    message,
-                    Some("collection_id"),
-                    Some("collection_not_found"),
-                )
-            } else {
-                control_error(StatusCode::NOT_FOUND, message)
-            }
-        }
-        KbServiceError::Kb(err) => kb_error_into_response(err),
-        KbServiceError::Upstream(KbUpstreamError {
-            status,
-            kind,
-            message,
-            param,
-            code,
-        }) => openai_error(
-            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            &kind,
-            message,
-            param.as_deref(),
-            code.as_deref(),
-        ),
-        KbServiceError::SessionBusy => openai_error(
-            StatusCode::CONFLICT,
-            "invalid_request_error",
-            "Another knowledge base query is already running for this collection.",
-            None,
-            Some("session_busy"),
-        ),
-        KbServiceError::WorkerFailed { code, message } => openai_error(
-            StatusCode::BAD_GATEWAY,
-            "server_error",
-            format!("worker error ({code}): {message}"),
-            None,
-            Some("worker_error"),
-        ),
-        KbServiceError::Timeout => openai_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "server_error",
-            "The worker did not answer in time.",
-            None,
-            Some("worker_timeout"),
-        ),
-        KbServiceError::Disconnected => openai_error(
-            StatusCode::BAD_GATEWAY,
-            "server_error",
-            "The worker connection closed.",
-            None,
-            Some("worker_disconnected"),
-        ),
-    }
-}
-
-/// Compatibility wrapper returning `Response` for handlers not using `Result`.
-pub fn kb_service_error_response(err: KbServiceError) -> Response {
-    kb_service_error_into_response(err)
 }
 
 /// Compatibility wrappers for handlers returning `Response`.
@@ -566,25 +396,11 @@ pub enum RouterError {
     ApiKeyNotFound(String),
 
     #[error(transparent)]
-    Workspace(#[from] WorkspaceError),
-    #[error(transparent)]
     Download(#[from] DownloadError),
     #[error(transparent)]
     Link(#[from] LinkError),
     #[error(transparent)]
-    Kb(#[from] KbError),
-    #[error(transparent)]
-    KbService(#[from] KbServiceError),
-    #[error(transparent)]
     ApiKey(#[from] ApiKeyError),
-    #[cfg(feature = "builtin-agent")]
-    #[error(transparent)]
-    SendMessage(#[from] SendMessageError),
-    #[error(transparent)]
-    Session(#[from] SessionError),
-    #[cfg(feature = "builtin-agent")]
-    #[error(transparent)]
-    Agent(#[from] AgentError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
     #[error(transparent)]
@@ -598,10 +414,6 @@ impl RouterError {
         Self::BadRequest(message.into())
     }
 
-    pub(crate) fn not_found(message: impl Into<String>) -> Self {
-        Self::NotFound(message.into())
-    }
-
     pub(crate) fn conflict(message: impl Into<String>) -> Self {
         Self::Conflict(message.into())
     }
@@ -612,10 +424,6 @@ impl RouterError {
 
     pub(crate) fn device_not_found(device_id: &str) -> Self {
         Self::NotFound(format!("device {device_id:?} is not paired"))
-    }
-
-    pub(crate) fn session_not_found(session_id: &str) -> Self {
-        Self::NotFound(format!("session {session_id:?} not found"))
     }
 
     pub(crate) fn api_key_not_found(id: &str) -> Self {
@@ -638,32 +446,9 @@ impl IntoResponse for RouterError {
                 Some("api_key_not_found"),
             )
             .into_response(),
-            Self::Workspace(err) => match err {
-                err @ (WorkspaceError::CreateRoot { .. } | WorkspaceError::OpenRoot { .. }) => {
-                    internal(err)
-                }
-                other => bad_request(&other.to_string()),
-            },
             Self::Download(err) => err.into_response(),
             Self::Link(err) => err.into_response(),
-            Self::Kb(err) => kb_error_into_response(err),
-            Self::KbService(err) => kb_service_error_into_response(err),
             Self::ApiKey(err) => err.into_response(),
-            #[cfg(feature = "builtin-agent")]
-            Self::SendMessage(err) => err.into_response(),
-            Self::Session(err) => internal(err),
-            #[cfg(feature = "builtin-agent")]
-            Self::Agent(err) => match err {
-                AgentError::Sqlite(err) => internal(err),
-                AgentError::Invalid(message) => bad_request(&message),
-                AgentError::NotFound(id) => {
-                    control_error(StatusCode::NOT_FOUND, format!("agent {id:?} not found"))
-                }
-                AgentError::Protected => control_error(
-                    StatusCode::CONFLICT,
-                    "the default agent profile cannot be deleted",
-                ),
-            },
             Self::Registry(err) => internal(err),
             Self::Pairing(err) => internal(err),
             Self::Io(err) => internal(err),
@@ -674,67 +459,8 @@ impl IntoResponse for RouterError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        control::nodes::worker_link::LinkError, conversations::store::SessionError,
-        inference::chat::ChatError, workspace::WorkspaceError,
-    };
-    use axum::{
-        http::StatusCode,
-        response::{IntoResponse, Response},
-    };
-    use std::io;
-
-    async fn body_text(response: Response) -> String {
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        String::from_utf8(bytes.to_vec()).unwrap()
-    }
-
-    #[tokio::test]
-    async fn workspace_error_separates_client_faults_from_internal_failures() {
-        let bad_request = RouterError::Workspace(WorkspaceError::PathEscape {
-            path: "../x".to_owned(),
-        })
-        .into_response();
-        assert_eq!(bad_request.status(), StatusCode::BAD_REQUEST);
-
-        let internal_failure = RouterError::Workspace(WorkspaceError::CreateRoot {
-            source: io::Error::other("/private/internal/path"),
-        })
-        .into_response();
-        assert_eq!(internal_failure.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let text = body_text(internal_failure).await;
-        assert!(text.contains("internal server error"), "{text}");
-        assert!(!text.contains("/private/internal/path"), "{text}");
-    }
-
-    #[tokio::test]
-    async fn router_error_aggregates_via_question_mark_and_renders_control_envelope() {
-        fn workspace_call() -> Result<(), RouterError> {
-            let result: Result<(), WorkspaceError> = Err(WorkspaceError::PathEscape {
-                path: "../secret".to_owned(),
-            });
-            result?;
-            Ok(())
-        }
-        fn store_call() -> Result<(), RouterError> {
-            let result: Result<(), SessionError> =
-                Err(SessionError::Sqlite(sqlx::Error::RowNotFound));
-            result?;
-            Ok(())
-        }
-
-        let response = workspace_call().unwrap_err().into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = body_text(response).await;
-        assert!(body.contains("escapes the workspace"), "{body}");
-
-        let response = store_call().unwrap_err().into_response();
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let body = body_text(response).await;
-        assert_eq!(body, r#"{"error":"internal server error"}"#);
-    }
+    use crate::{control::nodes::worker_link::LinkError, inference::chat::ChatError};
+    use axum::{http::StatusCode, response::IntoResponse};
 
     #[test]
     fn chat_and_link_errors_have_distinct_envelopes_per_surface() {

@@ -836,21 +836,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn render_raw(prompt: &str) -> String {
-        let mut env = minijinja::Environment::new();
-        env.add_template("chat", RAW_PROMPT_TEMPLATE).unwrap();
-        let tmpl = env.get_template("chat").unwrap();
-        let messages = minijinja::Value::from(minijinja::value::Serde(
-            &json!([{"role": "user", "content": prompt}]),
-        ));
-        tmpl.render(minijinja::context! { messages => messages })
-            .unwrap()
-    }
-
     #[test]
-    fn raw_prompt_template_emits_exact_prompt_without_chat_framing() {
-        let prompt = "def fib(n):\n    ";
-        assert_eq!(render_raw(prompt), prompt);
+    fn raw_prompt_template_is_passthrough_without_chat_framing() {
+        assert_eq!(
+            RAW_PROMPT_TEMPLATE,
+            "{% for m in messages %}{{ m.content }}{% endfor %}"
+        );
     }
 
     #[test]

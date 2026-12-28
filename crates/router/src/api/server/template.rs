@@ -2,7 +2,6 @@
 
 use axum::{
     Json,
-    extract::State,
     response::{IntoResponse, Response},
 };
 use bicycle_protocol::{
@@ -15,10 +14,9 @@ use crate::{
     api::{
         OpenAiJson,
         errors::openai_error,
-        server::{LlamaJson, estimate_text_tokens, invalid_request, not_supported},
+        server::{LlamaJson, estimate_text_tokens, not_supported},
     },
     inference::tools,
-    state::AppState,
 };
 
 /// Extract plain text from a string or OpenAI content-part array.
@@ -44,76 +42,14 @@ fn message_content_text(content: &Value) -> Option<String> {
     }
 }
 
-/// `POST /apply-template`: render a Jinja chat template into `{"prompt": ...}`.
+/// `POST /apply-template`: chat templates live on workers; honest 501.
 ///
-/// Templates are resolved from `chat_template` in the request, then an inline
-/// `chat_template` on the model manifest. GGUF-embedded templates stay on the
-/// workers and are reported as unsupported when no inline template is given.
-pub async fn apply_template(
-    State(state): State<AppState>,
-    LlamaJson(body): LlamaJson<Value>,
-) -> Response {
-    let Some(raw_messages) = body.get("messages").and_then(Value::as_array) else {
-        return invalid_request("\"messages\" must be an array");
-    };
-    let mut messages = Vec::with_capacity(raw_messages.len());
-    for raw in raw_messages {
-        let Some(role) = raw.get("role").and_then(Value::as_str) else {
-            return invalid_request("each message must have a string `role`");
-        };
-        let Some(content) = raw.get("content").and_then(message_content_text) else {
-            return invalid_request(
-                "each message must have a `content` string or text parts array",
-            );
-        };
-        messages.push(json!({ "role": role, "content": content }));
-    }
-
-    let template = body
-        .get("chat_template")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            let model = body.get("model").and_then(Value::as_str)?;
-            let manifest = state.repo.get(model)?;
-            manifest
-                .chat_template
-                .filter(|t| t.contains("{{") || t.contains("{%"))
-        });
-    let Some(template) = template else {
-        return not_supported(
-            "No inline chat template is available at the router: pass `chat_template` in the request body or set an inline template on the model manifest.",
-        );
-    };
-
-    let bos = body.get("bos_token").and_then(Value::as_str).unwrap_or("");
-    let eos = body.get("eos_token").and_then(Value::as_str).unwrap_or("");
-    let add_generation_prompt = body
-        .get("add_generation_prompt")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let tools = body.get("tools").cloned().unwrap_or_else(|| json!([]));
-
-    let messages_val = minijinja::Value::from(minijinja::value::Serde(&messages));
-    let tools_val = minijinja::Value::from(minijinja::value::Serde(&tools));
-    let mut env = minijinja::Environment::new();
-    env.set_undefined_behavior(minijinja::UndefinedBehavior::Lenient);
-    if let Err(err) = env.add_template_owned("chat".to_owned(), template) {
-        return invalid_request(format!("template compile error: {err}"));
-    }
-    let Ok(tmpl) = env.get_template("chat") else {
-        return invalid_request("template not found after compile");
-    };
-    match tmpl.render(minijinja::context! {
-        messages => messages_val,
-        bos_token => bos,
-        eos_token => eos,
-        add_generation_prompt => add_generation_prompt,
-        tools => tools_val,
-    }) {
-        Ok(prompt) => Json(json!({ "prompt": prompt })).into_response(),
-        Err(err) => invalid_request(format!("template render error: {err}")),
-    }
+/// The Router intentionally has no template engine dependency. GGUF-embedded
+/// templates are rendered by `worker-llama` during generation.
+pub async fn apply_template(LlamaJson(_body): LlamaJson<Value>) -> Response {
+    not_supported(
+        "Chat templates are rendered on workers and are not exposed over the worker protocol.",
+    )
 }
 
 /// `POST /tokenize`: vocabulary tokenizers live on workers; honest 501 for text.

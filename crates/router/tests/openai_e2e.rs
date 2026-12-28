@@ -85,8 +85,6 @@ async fn openai_chat_completions_end_to_end() {
     install_repo_model(&repo_root, MODEL);
 
     let pairing = Arc::new(PairingManager::load_or_create(&dir, "Test-PC").unwrap());
-    #[cfg(feature = "builtin-agent")]
-    let control_token = pairing.identity().token.clone();
     let pairing_secret = pairing.pairing_secret().0;
     let registry = Arc::new(std::sync::Mutex::new(
         DeviceRegistry::load(dir.join("devices.json")).unwrap(),
@@ -146,7 +144,6 @@ async fn openai_chat_completions_end_to_end() {
         control_token: None,
         api_keys: Arc::new(bicycle_router::control::access::api_keys::ApiKeyStore::in_memory()),
         sessions: sessions.clone(),
-        kb: std::sync::Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
     });
@@ -226,53 +223,6 @@ async fn openai_chat_completions_end_to_end() {
     }
     assert_eq!(text, "Hello from mock!");
     assert!(saw_usage, "include_usage should emit a usage chunk");
-
-    // Native session stream: placement, tokens, usage and saved ids.
-    #[cfg(feature = "builtin-agent")]
-    {
-        let session = sessions.create(MODEL, "native").await.unwrap();
-        let (status, body) = post_to(
-            &app,
-            &format!("/control/sessions/{}/messages", session.id),
-            Some(&control_token),
-            json!({ "content": "hi" }),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-
-        let mut native_text = String::new();
-        let mut kinds = Vec::new();
-        for line in body.lines() {
-            let Some(data) = line.strip_prefix("data: ") else {
-                continue;
-            };
-            if data == "[DONE]" {
-                continue;
-            }
-            let event: Value = serde_json::from_str(data).unwrap();
-            let kind = event["type"].as_str().unwrap().to_owned();
-            if kind == "started" {
-                assert_eq!(event["device_id"], "phone-1");
-                assert_eq!(event["model_id"], MODEL);
-            }
-            if kind == "token" {
-                native_text.push_str(event["text"].as_str().unwrap());
-            }
-            kinds.push(kind);
-        }
-        assert_eq!(native_text, "Hello from mock!");
-        for expected in ["started", "finished", "saved"] {
-            assert!(
-                kinds.iter().any(|kind| kind == expected),
-                "missing {expected}: {kinds:?}"
-            );
-        }
-
-        let stored = sessions.messages(&session.id).await.unwrap();
-        assert_eq!(stored.len(), 2, "the native turn is persisted");
-        assert_eq!(stored[1].content, "Hello from mock!");
-        assert_eq!(stored[1].device_id.as_deref(), Some("phone-1"));
-    }
 
     worker.abort();
     std::fs::remove_dir_all(dir).unwrap();

@@ -1,14 +1,9 @@
 //! Shared router state (`AppState`), injected into HTTP handlers and domain services.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::Mutex as AsyncMutex;
 
-#[cfg(feature = "builtin-agent")]
-use crate::conversations::service::ConversationContext;
 use crate::{
     config::RouterConfig,
     control::access::ControlToken,
@@ -42,10 +37,8 @@ pub struct AppState {
     pub control_token: Option<ControlToken>,
     /// Client keys for `/v1/*` (the legacy config key is also accepted).
     pub api_keys: Arc<ApiKeyStore>,
-    /// Durable chat history.
+    /// Durable `/v1` conversation history (and `/v1` session affinity rows).
     pub sessions: Arc<SessionStore>,
-    /// Document collections, chunks and embeddings for the RAG assistant.
-    pub kb: Arc<bicycle_kb::KbStore>,
     /// One single-flight lock per session (a phone has a single KV slot).
     pub runtimes: SessionRuntimes,
     /// Model transfer queue and progress feed.
@@ -57,30 +50,6 @@ impl AppState {
     pub fn inference(&self) -> InferenceContext {
         InferenceContext::from(self)
     }
-
-    /// Knowledge base service dependencies (`bicycle_kb::service::*`).
-    pub fn kb_context(&self) -> bicycle_kb::service::KbContext<crate::inference::kb::RouterKbHost> {
-        crate::inference::kb::context_from_state(self)
-    }
-
-    /// Conversation turn dependencies (`conversations::service::*`).
-    #[cfg(feature = "builtin-agent")]
-    pub fn conversation_context(&self) -> ConversationContext {
-        ConversationContext::from(self)
-    }
-
-    /// Agent profile store over the shared sessions database.
-    #[cfg(feature = "builtin-agent")]
-    pub fn agents(&self) -> bicycle_llm::agent::store::AgentStore {
-        bicycle_llm::agent::store::AgentStore::new(self.sessions.pool())
-    }
-
-    /// All extra workspace roots allowed besides `<data_dir>/workspace`:
-    /// `[agent] workspace_roots` from config plus directories added from the
-    /// console, canonicalized and deduplicated.
-    pub async fn workspace_roots(&self) -> Vec<PathBuf> {
-        crate::workspace::workspace_roots(&self.config, &self.sessions).await
-    }
 }
 
 impl From<&AppState> for InferenceContext {
@@ -90,19 +59,6 @@ impl From<&AppState> for InferenceContext {
             workers: state.workers.clone(),
             scheduler: state.scheduler.clone(),
             repo: state.repo.clone(),
-        }
-    }
-}
-
-#[cfg(feature = "builtin-agent")]
-impl From<&AppState> for ConversationContext {
-    fn from(state: &AppState) -> Self {
-        Self {
-            config: state.config.clone(),
-            repo: state.repo.clone(),
-            sessions: state.sessions.clone(),
-            runtimes: state.runtimes.clone(),
-            inference: InferenceContext::from(state),
         }
     }
 }

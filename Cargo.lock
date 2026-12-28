@@ -445,14 +445,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "bicycle-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-extra",
+ "base64 0.22.1",
+ "bicycle-llm",
+ "bicycle-protocol",
+ "clap",
+ "futures-util",
+ "hex",
+ "rand 0.9.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bicycle-desktop"
 version = "0.1.0"
 dependencies = [
+ "bicycle-agent",
+ "bicycle-kb",
  "bicycle-router",
  "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
 ]
 
@@ -460,12 +493,25 @@ dependencies = [
 name = "bicycle-kb"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "axum",
+ "axum-extra",
  "bicycle-protocol",
+ "clap",
+ "futures-util",
+ "reqwest",
  "serde",
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tower",
+ "tower-http",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -503,6 +549,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bicycle-local-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bicycle-protocol",
+ "bicycle-router",
+ "bicycle-worker-core",
+ "bicycle-worker-llama",
+ "clap",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "toml 1.2.3+spec-1.1.0",
+ "tonic",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bicycle-protocol"
 version = "0.1.0"
 dependencies = [
@@ -535,18 +602,15 @@ dependencies = [
  "async-openai",
  "axum",
  "axum-extra",
- "bicycle-kb",
- "bicycle-llm",
+ "base64 0.22.1",
  "bicycle-protocol",
  "bicycle-worker-core",
- "bicycle-worker-llama",
  "clap",
  "hex",
  "hyper-util",
  "if-addrs 0.16.0",
  "libc",
  "mdns-sd",
- "minijinja",
  "qrcodegen",
  "rand 0.9.5",
  "reqwest",

@@ -25,7 +25,7 @@ chat.rs：模型调用编排
 原则：
 
 1. HTTP 层不直接操作 `worker_link`。
-2. `/v1/chat/completions`（OpenAI 兼容）与 `/control/sessions/{id}/messages`（原生事件）共用 `chat::dispatch_chat` 与 `chat::TurnRecorder`。
+2. Router `/v1/*` 共用 `chat::dispatch_chat` 与 `chat::TurnRecorder`；桌面 `/control/sessions/{id}/messages` 由独立 `bicycle-agent` 提供，经 HTTP 调用 Router `/v1`。
 3. 手机端只持有临时 KV，历史永远在 PC 端 SQLite（[roadmap.md](roadmap.md) D6）。
 
 ---
@@ -36,7 +36,6 @@ chat.rs：模型调用编排
 
 ```sql
 sessions(id TEXT PK, model_id, title, metadata,
-         agent_id,          -- NULL = 默认 Agent 档案
          created_at, updated_at)
 messages(id INTEGER PK AUTOINCREMENT,
          session_id REFERENCES sessions(id) ON DELETE CASCADE,
@@ -45,14 +44,11 @@ messages(id INTEGER PK AUTOINCREMENT,
          model_id, device_id,
          prompt_tokens, completion_tokens,
          finish_reason, error)
-agents(id TEXT PK, name, description, system_prompt, model_id,
-       allowed_tools, denied_tools,   -- JSON 数组
-       max_tool_rounds, created_at, updated_at)
 ```
 
 规则：
 
-- `sessions.db` 同时存放历史工具审计表 `tool_audit`（已无写入）、外部工作区表 `workspace_roots` 与 Agent 档案表 `agents`（共享连接池）；迁移使用嵌入二进制的 `sqlx::migrate!`（`migrations/app/`），通过 `_sqlx_migrations` 表记录版本。
+- `sessions.db` 只保存 Router `/v1` 会话与 `stored_responses`，不含任何 Agent 表或列；迁移使用嵌入二进制的 `sqlx::migrate!`（`migrations/app/`），通过 `_sqlx_migrations` 表记录版本。Agent 会话/档案/工作区/工具 trace 位于独立 `agent.db`。
 - 首条用户消息自动成为会话标题（标题仍为 `新对话` 时）。
 - 只有 `status = complete` 的消息会回放进下一轮 prompt；失败或部分的回复只用于展示。
 - PC 会话已迁移到 `bicycle-llm` `Agent` 引擎：历史由会话缓存的 `ContextManager` 维护并与 SQLite `complete` 历史对账（缓存未命中/模型或工作区或档案变化时从 DB 重新水合），不再固定只回放最近 20 条。

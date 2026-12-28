@@ -1,15 +1,65 @@
 [package]
 name = "bicycle-kb"
-description = "Standalone knowledge base core for Bicycle: chunking, SQLite vector/BM25 store and cited RAG orchestration"
+description = "Knowledge base core and optional PC service for Bicycle: chunking, SQLite vector/BM25 store, cited RAG orchestration and HTTP API"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lib]
+name = "bicycle_kb"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bicycle-kb-service"
+path = "src/bin/bicycle-kb-service.rs"
+required-features = ["service"]
+
+[features]
+default = []
+# PC knowledge base HTTP service + Router `/v1` HTTP host bridge. Kept
+# optional so the core `bicycle-kb` library stays protocol-only.
+service = [
+    "dep:anyhow",
+    "dep:axum",
+    "dep:axum-extra",
+    "dep:clap",
+    "dep:futures-util",
+    "dep:reqwest",
+    "dep:serde_json",
+    "dep:tokio-stream",
+    "dep:tokio-util",
+    "dep:toml",
+    "dep:tower",
+    "dep:tower-http",
+    "dep:tracing-subscriber",
+]
+
 [dependencies]
+anyhow = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+axum-extra = { workspace = true, optional = true }
 bicycle-protocol = { workspace = true }
+clap = { workspace = true, optional = true }
+futures-util = { version = "0.3", optional = true }
+reqwest = { workspace = true, features = ["json", "stream"], optional = true }
 serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
+tokio-stream = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
 tracing = { workspace = true }
+tracing-subscriber = { workspace = true, optional = true }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+
+[[test]]
+name = "kb_service_api"
+path = "tests/kb_service_api.rs"
+required-features = ["service"]

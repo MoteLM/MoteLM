@@ -25,7 +25,7 @@ pub const AUTO_MODEL: &str = "auto";
 /// Labels the classifier may return. Rules may map any of them.
 pub const INTENTS: [&str; 6] = [
     "small_talk",
-    "kb_question",
+    "question",
     "tool_use",
     "long_context",
     "code",
@@ -35,8 +35,8 @@ pub const INTENTS: [&str; 6] = [
 /// One-line meaning of an intent, used in the classifier prompt.
 fn intent_description(intent: &str) -> &'static str {
     match intent {
-        "small_talk" => "寒暄、闲聊、不需要查资料",
-        "kb_question" => "询问文档、制度或知识库中的事实",
+        "small_talk" => "寒暄、闲聊，不需要查资料",
+        "question" => "询问事实、概念或需要解释的问题",
         "tool_use" => "需要读写文件或调用外部工具",
         "long_context" => "需要阅读、总结或推理很长的文本",
         "code" => "写代码、调试、命令行操作",
@@ -57,10 +57,6 @@ pub struct RoutingDecision {
     pub classifier: &'static str,
     /// Time spent labeling, milliseconds.
     pub classifier_ms: f64,
-    /// Stronger LLM configured to take over if the primary model fails
-    /// output verification (SLM cascade mode).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub escalation_model: Option<String>,
 }
 
 /// Resolve the model for a request.
@@ -91,25 +87,6 @@ pub async fn resolve(
         return Err(RoutingError::Disabled);
     }
     let started = std::time::Instant::now();
-    if config.cascade_enabled() {
-        // SLM-first cascade: execution starts on slm_model regardless of
-        // intent, so running a separate SLM intent-classification generation
-        // would only add TTFT latency. Label intent with the zero-cost
-        // heuristic for observability and escalate on verification failure.
-        let device = config
-            .rules
-            .iter()
-            .find(|rule| rule.intent == heuristic_intent(user_text) && rule.model == config.slm_model)
-            .and_then(|rule| rule.device.clone());
-        return Ok(Some(RoutingDecision {
-            intent: heuristic_intent(user_text),
-            model: config.slm_model.clone(),
-            device,
-            classifier: "heuristic",
-            classifier_ms: started.elapsed().as_secs_f64() * 1000.0,
-            escalation_model: Some(config.escalation_model.clone()),
-        }));
-    }
     let (intent, classifier) = classify(ctx, user_text).await;
     let (model, device) =
         choose_route(config, &intent).ok_or_else(|| RoutingError::NoRuleMatch {
@@ -121,7 +98,6 @@ pub async fn resolve(
         device: device.map(str::to_owned),
         classifier,
         classifier_ms: started.elapsed().as_secs_f64() * 1000.0,
-        escalation_model: None,
     }))
 }
 
@@ -263,7 +239,7 @@ fn parse_intent(text: &str) -> Option<String> {
 /// Deterministic fallback used when no SLM is available.
 ///
 /// Order matters: length first (a long prompt is a long-context task whatever
-/// it says), then code, then file/tool verbs, then knowledge-base terms.
+/// it says), then code, then file/tool verbs, then generic question cues.
 fn heuristic_intent(text: &str) -> String {
     let text = text.trim();
     if text.is_empty() {
@@ -309,24 +285,24 @@ fn heuristic_intent(text: &str) -> String {
         return "tool_use".to_owned();
     }
     if [
-        "年假",
-        "报销",
-        "制度",
-        "手册",
-        "文档",
-        "知识库",
-        "规定",
-        "政策",
-        "流程",
+        "什么",
+        "为什么",
+        "怎么",
+        "如何",
+        "是否",
         "多少",
-        "几天",
+        "哪里",
+        "explain",
+        "what ",
+        "why ",
+        "how ",
     ]
     .iter()
     .any(|keyword| lower.contains(keyword))
         || text.ends_with('？')
         || text.ends_with('?')
     {
-        return "kb_question".to_owned();
+        return "question".to_owned();
     }
     "small_talk".to_owned()
 }
@@ -364,7 +340,7 @@ mod tests {
     #[test]
     fn heuristic_covers_the_common_shapes() {
         assert_eq!(heuristic_intent("你好呀"), "small_talk");
-        assert_eq!(heuristic_intent("年假有几天？"), "kb_question");
+        assert_eq!(heuristic_intent("为什么天空是蓝色的？"), "question");
         assert_eq!(heuristic_intent("帮我读一下 notes.txt"), "tool_use");
         assert_eq!(heuristic_intent("cargo test 报错怎么修"), "code");
         assert_eq!(

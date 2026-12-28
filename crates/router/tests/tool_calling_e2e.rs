@@ -142,7 +142,6 @@ async fn fixture_with_engine(name: &str, engine: impl Engine + 'static) -> Fixtu
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
-        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
     });
     Fixture { app, dir }
 }

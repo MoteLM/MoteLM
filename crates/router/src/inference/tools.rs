@@ -1,9 +1,9 @@
 //! Model-facing tool-calling contract: tool schemas, `tool_choice` policy,
 //! the JSON reply envelope and its OpenAI wire conversion.
 //!
-//! Lives in `inference` (not `agent`) because constrained decoding
+//! Generic `/v1` protocol adaptation shared with constrained decoding
 //! ([`crate::inference::grammar`]) and small-model tool selection
-//! ([`crate::inference::routing`]) depend on it too.
+//! ([`crate::inference::routing`]).
 
 use bicycle_protocol::openai::{ChatCompletionMessageToolCall, FunctionCall, ToolCall};
 use serde_json::Value;

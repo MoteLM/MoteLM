@@ -49,10 +49,6 @@ pub struct RouterConfig {
     pub worker: WorkerDefaults,
     /// How phones are allowed to pair.
     pub pairing: PairingConfig,
-    /// Run this PC itself as a worker (local llama.cpp inference).
-    pub local_worker: LocalWorkerConfig,
-    /// Knowledge-base embedding model and local embedding node settings.
-    pub kb: KbConfig,
     /// Enable mDNS discovery (requires network support).
     pub mdns: bool,
     /// Enable the UDP broadcast fallback for networks that filter mDNS.
@@ -62,8 +58,6 @@ pub struct RouterConfig {
     pub auth_token: Option<String>,
     /// OpenAI-compatible HTTP API (`/v1/*`) behavior.
     pub api: ApiConfig,
-    /// Router-side agent loop and tool permissions.
-    pub agent: AgentConfig,
     /// Small-model task routing (`"model": "auto"`).
     pub routing: RoutingConfig,
     /// External OpenAI / Anthropic compatible upstream providers. Models they
@@ -143,65 +137,6 @@ impl Default for PairingConfig {
     }
 }
 
-/// Knowledge-base embedding settings.
-///
-/// Short-term development standardizes on one strong multilingual model
-/// (`bge-m3-q4_k_m`). Once a collection is created its model is persisted in
-/// `kb_collections.embedding_model` and never switched behind the user's back.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KbConfig {
-    /// Default embedding model id when a collection omits `embedding_model` or
-    /// passes `"auto"`. Also warmed up on the local embedding node at startup.
-    pub embedding_model: String,
-    /// Automatically download the default embedding model in the background
-    /// when it is missing from the local repository.
-    pub auto_download_embedding_model: bool,
-    /// Run a dedicated local (PC loopback) worker for embeddings so KB
-    /// ingestion and retrieval work without a phone and without competing for
-    /// chat model memory on phone workers.
-    pub local_embedding: bool,
-}
-
-impl Default for KbConfig {
-    fn default() -> Self {
-        Self {
-            embedding_model: bicycle_protocol::manifest::DEFAULT_EMBEDDING_MODEL_ID.into(),
-            auto_download_embedding_model: true,
-            local_embedding: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LocalWorkerConfig {
-    /// Register the PC as a worker so models can run without a phone.
-    pub enabled: bool,
-    /// Device id in the registry and UI.
-    pub device_id: String,
-    /// Display name; empty uses `<router_name> (PC)`.
-    pub name: String,
-    /// Layers offloaded to the GPU backend. `<0` (default) = auto (all layers
-    /// when a GPU backend such as Metal is available), `0` = CPU only, `>0` =
-    /// exact layer count.
-    pub n_gpu_layers: i32,
-    /// Safety bound for the worker's model store, GiB.
-    pub quota_gb: u64,
-}
-
-impl Default for LocalWorkerConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            device_id: "pc-local".into(),
-            name: String::new(),
-            n_gpu_layers: -1,
-            quota_gb: 200,
-        }
-    }
-}
-
 /// Settings for the OpenAI-compatible API served on `/v1/*`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -254,45 +189,14 @@ impl Default for RouterConfig {
             },
             worker: WorkerDefaults::default(),
             pairing: PairingConfig::default(),
-            local_worker: LocalWorkerConfig::default(),
-            kb: KbConfig::default(),
             mdns: true,
             udp_discovery: true,
             auth_token: None,
             api: ApiConfig::default(),
-            agent: AgentConfig::default(),
             routing: RoutingConfig::default(),
             upstreams: Vec::new(),
             log: LogConfig::default(),
             data_dir,
-        }
-    }
-}
-
-/// Router workspace configuration for the console and embedded agent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentConfig {
-    /// Extra directories a session may use as its workspace, besides
-    /// `<data_dir>/workspace`. Absolute paths; the desktop console lists them
-    /// in its workspace selector.
-    pub workspace_roots: Vec<PathBuf>,
-    /// Max automatic retries per model call on transient failures (network,
-    /// timeout, 429/5xx). Default 3 (up to 4 attempts total).
-    pub max_retries: usize,
-    /// First retry backoff in milliseconds (doubles per retry).
-    pub retry_base_delay_ms: u64,
-    /// Backoff ceiling in milliseconds.
-    pub retry_max_delay_ms: u64,
-}
-
-impl Default for AgentConfig {
-    fn default() -> Self {
-        Self {
-            workspace_roots: Vec::new(),
-            max_retries: 3,
-            retry_base_delay_ms: 1000,
-            retry_max_delay_ms: 8000,
         }
     }
 }
@@ -329,16 +233,6 @@ pub struct RoutingConfig {
     pub default_model: String,
     /// Intent → model rules; the first matching rule wins.
     pub rules: Vec<RoutingRule>,
-    /// Small model that attempts requests first in SLM cascade mode.
-    /// Together with `escalation_model` this implements
-    /// `路由器 → SLM 执行 → 验证器 → 失败则升级 LLM`: `"auto"` sessions (and
-    /// sessions explicitly using this SLM) run on `slm_model` first instead of
-    /// being statically assigned straight to a large model. Empty = disabled.
-    pub slm_model: String,
-    /// Stronger LLM that takes over when the verifier rejects the SLM's result
-    /// (broken envelope, repeated tool loop, persistent tool errors, empty or
-    /// placeholder answer). Must also be non-empty for `slm_model` cascade.
-    pub escalation_model: String,
 }
 
 impl Default for RoutingConfig {
@@ -350,20 +244,7 @@ impl Default for RoutingConfig {
             classifier_timeout_secs: 300,
             default_model: String::new(),
             rules: Vec::new(),
-            slm_model: String::new(),
-            escalation_model: String::new(),
         }
-    }
-}
-
-impl RoutingConfig {
-    /// True when both `slm_model` and a distinct `escalation_model` are set.
-    /// Cascade is enabled by these two explicit model settings alone (it does
-    /// not require `enabled = true`, which governs intent-rule routing).
-    pub fn cascade_enabled(&self) -> bool {
-        !self.slm_model.trim().is_empty()
-            && !self.escalation_model.trim().is_empty()
-            && self.slm_model.trim() != self.escalation_model.trim()
     }
 }
 
@@ -600,22 +481,6 @@ mod tests {
         assert_eq!(config.api.default_max_tokens, 4096);
         assert_eq!(config.api.sampling.top_k, 40);
         assert_eq!(config.advertise_host, None);
-        assert_eq!(
-            config.kb.embedding_model,
-            bicycle_protocol::manifest::DEFAULT_EMBEDDING_MODEL_ID
-        );
-        assert!(config.kb.auto_download_embedding_model);
-        assert!(config.kb.local_embedding);
-    }
-
-    #[test]
-    fn kb_section_overrides_only_specified_fields() {
-        let config: RouterConfig = toml::from_str("[kb]\nlocal_embedding = false\n").unwrap();
-        assert!(!config.kb.local_embedding);
-        assert_eq!(
-            config.kb.embedding_model,
-            bicycle_protocol::manifest::DEFAULT_EMBEDDING_MODEL_ID
-        );
     }
 
     #[test]

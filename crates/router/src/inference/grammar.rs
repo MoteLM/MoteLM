@@ -6,8 +6,8 @@
 
 pub use bicycle_protocol::grammar::*;
 
-// Router OpenAI/Anthropic/Responses tool contract: generic prompt (no built-in
-// KB-agent rules) plus single- or multi-call JSON envelopes.
+// Router OpenAI/Anthropic/Responses tool contract: generic prompt plus
+// single- or multi-call JSON envelopes.
 const ROUTER_JSON_RULES: &str = r#"
 json-value ::= json-object | json-array | json-string | json-number | "true" | "false" | "null"
 json-object ::= "{" ws ( json-member ( ws "," ws json-member )* )? ws "}"

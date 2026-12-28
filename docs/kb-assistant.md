@@ -85,7 +85,7 @@ local_embedding = true
 | POST | `/control/kb/collections/{id}/search` | 只做检索（`query`, `top_k`），用于 UI 预览与调参 |
 | DELETE | `/control/kb/documents/{id}` | 删除文档及其切块 |
 
-### 5.2 问答面（`/v1/kb/query`，API key）
+### 5.2 问答面（`/v1/kb/query`，KB 服务独立令牌）
 
 ```json
 {
@@ -157,7 +157,7 @@ local_embedding = true
 
 ### 小模型路由（第一版已落地）
 
-请求带 `"model": "auto"` 时，路由端先让 `[routing] classifier_model` 做一次短分类（GBNF 约束到 6 个意图标签之一，默认最多 8 token），分类模型不可达时退化为关键词启发式；意图再按 `[[routing.rules]]` 映射到执行模型，节点选择仍交给 `scheduler`（模型匹配 → 健康度 → 会话亲和 → 负载）。
+请求带 `"model": "auto"` 时，路由端先让 `[routing] classifier_model` 做一次短分类（GBNF 约束到 6 个意图标签（`small_talk` / `question` / `tool_use` / `long_context` / `code` / `other`）之一，默认最多 8 token），分类模型不可达时退化为关键词启发式；意图再按 `[[routing.rules]]` 映射到执行模型，节点选择仍交给 `scheduler`（模型匹配 → 健康度 → 会话亲和 → 负载）。
 
 - 支持面：`/v1/chat/completions` 与 `/v1/kb/query`；具体模型 id 原样透传，不受影响；
 - 配置：`[routing] enabled / classifier_model / default_model / rules`，规则可带 `device` 指定优先节点（不可用时自动回退到正常调度），见 `examples/config.toml`；
@@ -170,7 +170,7 @@ local_embedding = true
 
 - 用例：14 个可回答问答（带金标准文档 + 原文片段）、4 个语料无法回答的拒答、6 个工具选择（含"不该调用工具"）、2 个真正执行工具并校验最终答案的用例（含一次预期的工具失败）；
 - 指标：recall@1 / recall@k、答案要点、引用文档正确率、引用精确率、拒答正确率、工具选择 / 参数 / 执行正确率、工具结果与最终答案要点，以及请求延迟、SSE 首 token 时间（TTFT）与 tok/s；
-- 跑法：与 `kb_e2e` 相同的 loopback worker 夹具做冒烟，`--base-url` 指向真实路由端跑基线；报告汇总到 `target/kb-eval/report-<mode>[-<label>].{json,md}`。
+- 跑法：与 KB 服务 API 测试 相同的 loopback worker 夹具做冒烟，`--base-url` 指向真实路由端跑基线；报告汇总到 `target/kb-eval/report-<mode>[-<label>].{json,md}`。
 
 ```sh
 cargo test -p bicycle-router --test kb_eval -- --gate
@@ -198,7 +198,7 @@ cargo test -p bicycle-router --test kb_eval -- \
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| M1（已完成） | 集合/文档管理、切块、嵌入、检索、带引用回答 | `kb_e2e` 全链路通过 |
+| M1（已完成） | 集合/文档管理、切块、嵌入、检索、带引用回答 | KB 服务 API 测试 全链路通过 |
 | M2 | 桌面 UI：集合管理、文档上传、检索预览、问答引用展开 | 不写命令行跑通入库 → 问答 |
 | M3 | 工具调用：`read_file` / `write_file` / `query_tickets` + 审计 | 路由端 `read_file` / `kb_search` 与审计已落地；`query_tickets` 与 UI 待做 |
 | M4 | 评测与调优：评测集、混合检索、rerank | 评测集与运行器已落地（`evals/kb`）；混合检索 + 短语重排已实现，真实模型基线与 cross-encoder rerank 待做 |

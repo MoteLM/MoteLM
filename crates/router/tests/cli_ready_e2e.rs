@@ -95,9 +95,6 @@ async fn ephemeral_ports_propagate_to_pairing_and_model_pull() {
         },
         ..RouterConfig::default()
     };
-    config.local_worker.enabled = false;
-    config.kb.local_embedding = false;
-    config.kb.auto_download_embedding_model = false;
     config.log.file = false;
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
@@ -220,13 +217,6 @@ async fn cli_binary_emits_ready_json_on_stdout_and_logs_to_stderr() {
 worker_port = 0
 mdns = false
 udp_discovery = false
-
-[local_worker]
-enabled = false
-
-[kb]
-local_embedding = false
-auto_download_embedding_model = false
 
 [log]
 level = "info"
@@ -381,9 +371,6 @@ async fn run_with_ready_fails_when_port_equals_worker_port() {
         },
         ..RouterConfig::default()
     };
-    config.local_worker.enabled = false;
-    config.kb.local_embedding = false;
-    config.kb.auto_download_embedding_model = false;
     config.log.file = false;
 
     let ready_called = Arc::new(AtomicBool::new(false));
@@ -432,9 +419,6 @@ async fn run_with_ready_fails_when_worker_port_is_already_bound() {
         },
         ..RouterConfig::default()
     };
-    config.local_worker.enabled = false;
-    config.kb.local_embedding = false;
-    config.kb.auto_download_embedding_model = false;
     config.log.file = false;
 
     let ready_called = Arc::new(AtomicBool::new(false));
@@ -472,13 +456,6 @@ fn cli_binary_exits_without_ready_json_on_worker_port_conflict() {
 worker_port = {conflict_port}
 mdns = false
 udp_discovery = false
-
-[local_worker]
-enabled = false
-
-[kb]
-local_embedding = false
-auto_download_embedding_model = false
 
 [log]
 level = "info"
