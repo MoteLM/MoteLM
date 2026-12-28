@@ -2,9 +2,9 @@
 //!
 //! Conversations are the OpenAI-facing name for the Router's `/v1` chat
 //! sessions: `conversation_id` == `session_id`, and conversation items are
-//! stored messages. The desktop UI keeps its richer Agent `/control/sessions`
-//! surface; this one follows the OpenAI wire shapes so standard clients can
-//! manage Router-side history.
+//! stored messages. The separate `bicycle-agent` service keeps its richer
+//! `/control/sessions` surface; this one follows the OpenAI wire shapes so
+//! standard clients can manage Router-side history.
 
 use axum::{
     Json,

@@ -15,7 +15,6 @@ base64 = { workspace = true }
 bicycle-protocol = { workspace = true }
 if-addrs = "0.16"
 mdns-sd = { workspace = true }
-minijinja = { version = "3", features = ["json", "serde"] }
 rand = { workspace = true }
 qrcodegen = "1"
 reqwest = { workspace = true, features = ["json", "stream"] }

@@ -145,8 +145,8 @@ pub struct RunOptions {
     pub shutdown: Option<ShutdownSignal>,
     /// Optional override for [`GRACEFUL_SHUTDOWN_TIMEOUT`].
     pub graceful_shutdown_timeout: Option<Duration>,
-    /// Runtime-only `/v1` API key for in-process local services (the desktop
-    /// Agent). Never persisted to `api_keys.json`.
+    /// Runtime-only `/v1` API key for local services (desktop Agent and KB
+    /// service). Never persisted to `api_keys.json`.
     pub runtime_api_key: Option<String>,
 }
 

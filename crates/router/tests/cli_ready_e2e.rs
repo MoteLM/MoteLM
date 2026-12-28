@@ -218,13 +218,6 @@ worker_port = 0
 mdns = false
 udp_discovery = false
 
-[local_worker]
-enabled = false
-
-[kb]
-local_embedding = false
-auto_download_embedding_model = false
-
 [log]
 level = "info"
 file = true
@@ -463,13 +456,6 @@ fn cli_binary_exits_without_ready_json_on_worker_port_conflict() {
 worker_port = {conflict_port}
 mdns = false
 udp_discovery = false
-
-[local_worker]
-enabled = false
-
-[kb]
-local_embedding = false
-auto_download_embedding_model = false
 
 [log]
 level = "info"

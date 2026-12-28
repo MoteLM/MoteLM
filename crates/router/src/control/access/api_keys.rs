@@ -284,7 +284,7 @@ impl ApiKeyStore {
     /// Add an in-memory key that verifies like a normal key but is never
     /// written to `api_keys.json`, never listed in the management API and does
     /// not flip `require_auth` on disk. Used by the PC launcher to inject a
-    /// runtime-only key for the local Agent service.
+    /// runtime-only key for the local Agent and KB services.
     pub fn add_runtime_key(&self, secret: &str, name: &str) -> Result<(), ApiKeyError> {
         let secret = secret.trim();
         if secret.is_empty() {

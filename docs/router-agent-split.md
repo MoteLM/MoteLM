@@ -326,22 +326,17 @@ x-bicycle-affinity: <agent_session_id>
 | `~/.bicycle/sessions.db` | Router | `/v1/conversations`、`/v1` 亲和会话与消息、Router 侧内部记录 |
 | `~/.bicycle/agent.db` | Agent | 桌面聊天会话、消息、Agent 档案、workspace roots、工具 trace |
 
-### 7.2 迁移策略（一次性，非破坏）
+### 7.2 迁移策略（破坏性清理，不保留旧数据）
 
-1. `bicycle-agent` 启动时检查 `agent.db` 是否已初始化。
-2. 若检测到旧 `sessions.db` 含 Agent 数据且 `agent.db` 为空，则导入：
-   - 控制台会话/消息
-   - `agents`
-   - `workspace_roots`
-   - `tool_trace` / `tool_audit`（如有有效记录）
-3. 旧 `sessions.db` 不删除、不修改结构；Router 后续不再写入 Agent 相关表。
-4. 迁移必须幂等（通过 `agent.db` 内迁移标记或 meta 表记录），失败不破坏旧库，可重试。
-5. 新安装直接创建 `agent.db`，无旧数据迁移步骤。
+1. `bicycle-agent` 直接创建并拥有独立的 `agent.db`，不再读取或导入 Router 旧 `sessions.db`。
+2. `bicycle-router` 拥有干净的 `sessions.db`（仅 `sessions` / `messages` / `stored_responses`）；启动时若检测到拆分前的旧 schema（`agents` / `workspace_roots` / `tool_audit` 表或 `agent_id` / `tool_trace` 列），直接删除旧库文件并重建。
+3. 旧桌面会话、Agent 档案、工作区配置与工具审计数据不迁移、不保留。
+4. 新安装直接创建各自数据库，无旧数据导入步骤。
 
-### 7.3 Router 迁移兼容
+### 7.3 Router 迁移策略
 
-- 旧库中已有 `agents` / `workspace_roots` / `tool_audit` 表可保留不删（SQLite 迁移只增不破坏旧库）。
-- Router 新代码不再读写这些表；如后续需要清理，通过独立迁移版本处理并保留备份策略。
+- Router 迁移不再包含任何 Agent 表或列。
+- 该清理为破坏性 schema 变更，旧 `sessions.db` 会在启动时被重建。
 
 ---
 
@@ -394,7 +389,7 @@ x-bicycle-affinity: <agent_session_id>
 
 ### Phase 3：数据迁移与回归
 
-- [x] `agent.db` migration 与旧 `sessions.db` 一次性导入。
+- [x] `agent.db` migration；旧 `sessions.db` 按破坏性变更直接丢弃重建（不导入旧数据）。
 - [x] 测试拆分：
   - Router 无 `builtin-agent` feature 可编译、运行全部 Router 测试
   - Agent 使用 mock Router HTTP Server 测试流式、工具、取消、重试
@@ -420,7 +415,7 @@ x-bicycle-affinity: <agent_session_id>
 5. PC 启动（桌面端）时：Router 与 Agent 两个服务均启动并健康，前端可正常打开历史会话并流式对话。
 6. Agent 通过 `/v1` 调用的请求日志、Router 调度日志、gRPC 帧、Android `:llm` 日志共享同一个 `x-request-id`。
 7. 用户点击停止时，Agent 断开 HTTP SSE 后 Router 会向 Worker 下发 Stop，生成可中断。
-8. 旧 `sessions.db` 中桌面会话/Agent 档案/工作区配置可迁移到 `agent.db`，迁移失败不影响旧数据。
+8. 旧 `sessions.db` 中桌面会话/Agent 档案/工作区配置不再保留；Router 检测到旧 schema 时重建干净数据库。
 9. 现有 `/v1` OpenAI/Anthropic SDK 兼容测试、Worker 协议测试、Android 端流程不回归。
 
 ---
@@ -431,7 +426,7 @@ x-bicycle-affinity: <agent_session_id>
 |---|---|
 | Agent 改用 HTTP `/v1` 后失去 KV 调度亲和 | Router 支持内部 `x-bicycle-affinity` 头；不占用标准 `prompt_cache_key` 持久语义 |
 | SSE 断连取消语义回退 | 增加 Agent → Router → Worker 取消端到端测试；Router 流式处理器检测发送失败并 Drop Generation |
-| 桌面聊天会话数据迁移丢失 | 迁移前备份旧 `sessions.db`；导入幂等；不删除旧库；失败继续使用只读旧数据 |
+| 桌面聊天会话数据丢失 | 本次按破坏性变更明确不保留旧数据；如需保留，用户需在升级前自行备份 `sessions.db` / `agent.db` |
 | Agent 服务端口冲突 / 启动失败 | 默认 `port = 0` 动态端口 + IPC 传递；健康检查与清晰错误日志 |
 | 双服务凭证混用 | Agent token 与 Router pairing token / API Key 完全分离；仅回环监听 |
 | 本地嵌入 / KB 依赖仍拖慢 Router | 放到 Phase 4 独立进程/可选服务；先保证 LLM/Agent 拆分落地 |

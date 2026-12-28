@@ -157,7 +157,7 @@ local_embedding = true
 
 ### 小模型路由（第一版已落地）
 
-请求带 `"model": "auto"` 时，路由端先让 `[routing] classifier_model` 做一次短分类（GBNF 约束到 6 个意图标签之一，默认最多 8 token），分类模型不可达时退化为关键词启发式；意图再按 `[[routing.rules]]` 映射到执行模型，节点选择仍交给 `scheduler`（模型匹配 → 健康度 → 会话亲和 → 负载）。
+请求带 `"model": "auto"` 时，路由端先让 `[routing] classifier_model` 做一次短分类（GBNF 约束到 6 个意图标签（`small_talk` / `question` / `tool_use` / `long_context` / `code` / `other`）之一，默认最多 8 token），分类模型不可达时退化为关键词启发式；意图再按 `[[routing.rules]]` 映射到执行模型，节点选择仍交给 `scheduler`（模型匹配 → 健康度 → 会话亲和 → 负载）。
 
 - 支持面：`/v1/chat/completions` 与 `/v1/kb/query`；具体模型 id 原样透传，不受影响；
 - 配置：`[routing] enabled / classifier_model / default_model / rules`，规则可带 `device` 指定优先节点（不可用时自动回退到正常调度），见 `examples/config.toml`；

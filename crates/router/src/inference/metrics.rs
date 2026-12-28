@@ -2,7 +2,7 @@
 //!
 //! All counters are driven by the shared chat pump (`chat::next_event`), so
 //! every local generation surface (chat, completions, Responses, Anthropic
-//! messages, KB and native `/completion`) contributes consistently. Per-request
+//! messages and native `/completion`) contributes consistently. Per-request
 //! wall-clock anchors live in a small bounded map keyed by `request_id`.
 
 use std::collections::HashMap;

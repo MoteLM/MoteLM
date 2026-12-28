@@ -11,7 +11,7 @@ use crate::{
     config::AgentConfig,
     service::SessionRuntimes,
     state::AgentState,
-    store::{DB_FILE, LEGACY_DB_FILE, SessionStore, import_legacy_sessions},
+    store::{DB_FILE, SessionStore},
     token::AgentToken,
 };
 
@@ -90,26 +90,7 @@ where
             .await
             .context("open agent database")?,
     );
-    match import_legacy_sessions(&store, &config.data_dir.join(LEGACY_DB_FILE)).await {
-        Ok(report) if report.already_done => {}
-        Ok(report) if report.no_legacy_db => {
-            tracing::info!("agent database initialized (no legacy sessions.db)");
-        }
-        Ok(report) => {
-            tracing::info!(
-                sessions = report.sessions,
-                messages = report.messages,
-                agents = report.agents,
-                workspace_roots = report.workspace_roots,
-                tool_audit = report.tool_audit,
-                "imported legacy desktop data from sessions.db"
-            );
-        }
-        Err(err) => {
-            // Non-fatal: keep the fresh agent.db usable and retry next start.
-            tracing::warn!(%err, "legacy sessions.db import failed; will retry on next start");
-        }
-    }
+    tracing::info!("agent database initialized");
 
     let token = match options.token {
         Some(token) => token,

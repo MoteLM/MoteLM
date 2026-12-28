@@ -264,7 +264,7 @@ pub async fn dirs(
 /// `POST /control/workspace/roots` with `{ "path": "/abs/dir" }`.
 ///
 /// Authorizes an external directory for sessions and future tool calls, and
-/// persists it in `sessions.db` so it stays selectable across restarts.
+/// persists it in `agent.db` so it stays selectable across restarts.
 pub async fn add_root(
     State(state): State<AgentState>,
     headers: HeaderMap,

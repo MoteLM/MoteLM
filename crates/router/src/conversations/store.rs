@@ -26,7 +26,7 @@ const SESSION_SUMMARY_COLS: &str = "s.id, s.title, s.model_id, s.created_at, s.u
      (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count";
 /// Column list for `StoredMessage` reads (mapped by name).
 const MESSAGE_COLS: &str = "id, role, content, status, model_id, device_id, \
-     prompt_tokens, completion_tokens, finish_reason, error, created_at, tool_trace";
+     prompt_tokens, completion_tokens, finish_reason, error, created_at";
 
 /// One conversation, without its messages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -80,8 +80,6 @@ pub struct MessageMeta {
     pub completion_tokens: Option<u32>,
     pub finish_reason: Option<String>,
     pub error: Option<String>,
-    /// JSON-encoded array of tool trace steps (`ToolTraceEntry` in `service`).
-    pub tool_trace: Option<String>,
 }
 
 /// One stored message.
@@ -99,7 +97,6 @@ pub struct StoredMessage {
     pub finish_reason: Option<String>,
     pub error: Option<String>,
     pub created_at: i64,
-    pub tool_trace: Option<String>,
 }
 
 /// One page of sessions, newest first.
@@ -131,10 +128,20 @@ pub struct SessionStore {
 
 impl SessionStore {
     /// Open (and migrate) the database at `path`.
+    ///
+    /// Pre-split databases that still contain Agent tables/columns are removed
+    /// and recreated from scratch (breaking schema change; old data is not
+    /// preserved).
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+        }
+        if db::reset_legacy_database(path).await? {
+            tracing::warn!(
+                path = %path.display(),
+                "removed incompatible pre-split sessions.db and recreated a clean schema"
+            );
         }
         let pool = db::connect_pool(path, 4).await?;
         Self::from_pool(pool).await
@@ -155,11 +162,6 @@ impl SessionStore {
             pool,
             last_ms: AtomicI64::new(now_unix_ms()),
         })
-    }
-
-    /// Pool shared with other tables in `sessions.db` (such as the audit log).
-    pub fn pool(&self) -> SqlitePool {
-        self.pool.clone()
     }
 
     /// Strictly increasing wall-clock milliseconds, so writes that land in the
@@ -302,8 +304,8 @@ impl SessionStore {
         let inserted = sqlx::query(
             "INSERT INTO messages
                  (session_id, role, content, status, model_id, device_id,
-                  prompt_tokens, completion_tokens, finish_reason, error, created_at, tool_trace)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+                  prompt_tokens, completion_tokens, finish_reason, error, created_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
              WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1)",
         )
         .bind(session_id)
@@ -317,7 +319,6 @@ impl SessionStore {
         .bind(meta.finish_reason.as_deref())
         .bind(meta.error.as_deref())
         .bind(now)
-        .bind(meta.tool_trace.as_deref())
         .execute(&mut *tx)
         .await?;
         let rowid = inserted.last_insert_rowid();
@@ -746,6 +747,80 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn open_discards_legacy_agent_schema_and_keeps_clean_schema() {
+        use sqlx::Row as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bicycle-router-legacy-db-{}-{}",
+            std::process::id(),
+            bicycle_protocol::time::now_unix_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(DB_FILE);
+        let legacy = db::connect_pool(&path, 1).await.unwrap();
+        sqlx::query(
+            "CREATE TABLE sessions (
+                 id TEXT PRIMARY KEY, model_id TEXT NOT NULL, title TEXT NOT NULL,
+                 metadata TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL, agent_id TEXT
+             );
+             CREATE TABLE messages (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+                 role TEXT NOT NULL, content TEXT NOT NULL, token_count INTEGER,
+                 created_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'complete',
+                 model_id TEXT, device_id TEXT, prompt_tokens INTEGER,
+                 completion_tokens INTEGER, finish_reason TEXT, error TEXT,
+                 tool_trace TEXT
+             );
+             CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+             CREATE TABLE workspace_roots (path TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+             CREATE TABLE tool_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, tool TEXT NOT NULL);",
+        )
+        .execute(&legacy)
+        .await
+        .unwrap();
+        legacy.close().await;
+
+        let store = SessionStore::open(&path).await.unwrap();
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master
+             WHERE type = 'table' AND name NOT LIKE '_sqlx%' AND name NOT LIKE 'sqlite_%'",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            tables,
+            vec![
+                "sessions".to_owned(),
+                "messages".to_owned(),
+                "stored_responses".to_owned(),
+            ]
+        );
+        for (table, forbidden) in [("sessions", "agent_id"), ("messages", "tool_trace")] {
+            let columns: Vec<String> = sqlx::query(&format!("PRAGMA table_info({table})"))
+                .fetch_all(&store.pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| row.get("name"))
+                .collect();
+            assert!(
+                !columns.iter().any(|column| column == forbidden),
+                "{table} still has {forbidden}"
+            );
+        }
+
+        // A clean database must survive the next open untouched.
+        let session = store.create("model-a", "Keep").await.unwrap();
+        drop(store);
+        let reopened = SessionStore::open(&path).await.unwrap();
+        assert!(reopened.get(&session.id).await.unwrap().is_some());
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn stored_responses_upsert_get_and_delete() {
         let store = SessionStore::open_in_memory().await.unwrap();
         assert!(store.get_stored_response("r1").await.unwrap().is_none());
@@ -843,7 +918,6 @@ mod tests {
             completion_tokens: Some(2),
             finish_reason: Some("stop".into()),
             error: None,
-            tool_trace: None,
         };
 
         let id = store

@@ -157,11 +157,11 @@
 
 `/control/workspace` 使用 `<data_dir>/workspace` 沙箱：绝对路径、`..` 和指向沙箱外的符号链接都会被拒绝。桌面端聊天输入框的 `@` 文件选择就调用这些接口：选中的文件以标签形式锁定在输入框（按会话保存草稿，可点 × 移除），发送时才读取内容并以 `【文件：路径】` 代码块加入消息。
 
-会话可以选定一个工作区目录（`PATCH /control/sessions/{id}` 的 `workspace` 字段，存于会话 metadata）：可以是 `<data_dir>/workspace` 内的相对子目录，也可以是外部已授权目录（或其子目录）。外部目录来源有两个：`config.toml` 的 `[agent] workspace_roots`，以及会话页输入框 `+` →「选择工作目录…」（或 `POST /control/workspace/roots`）动态添加的目录；后者存在 `sessions.db` 的 `workspace_roots` 表中，重启后仍然有效，无需重启即可使用。`@` 文件选择和文件读取都以它为根，未设置时为工作区根目录；未授权的外部路径一律拒绝。
+会话可以选定一个工作区目录（`PATCH /control/sessions/{id}` 的 `workspace` 字段，存于会话 metadata）：可以是 `<data_dir>/workspace` 内的相对子目录，也可以是外部已授权目录（或其子目录）。外部目录来源有两个：`config.toml` 的 `[agent] workspace_roots`，以及会话页输入框 `+` →「选择工作目录…」（或 `POST /control/workspace/roots`）动态添加的目录；后者存在 Agent 独立 `agent.db` 的 `workspace_roots` 表中，重启后仍然有效，无需重启即可使用。`@` 文件选择和文件读取都以它为根，未设置时为工作区根目录；未授权的外部路径一律拒绝。
 
-会话还可以绑定一个 Agent 档案（`agent_id`，创建或 `PATCH` 时传入；空值 = 默认档案）。档案保存「系统提示词 + 模型偏好 + 工具 allow/deny + 工具轮数上限」，但 **router 不再读取档案来执行生成**：`/control/sessions/{id}/messages` 只做普通生成，档案与会话绑定作为控制面元数据留给独立的 `bicycle-llm` 服务。模型优先级：请求体的 `model_id` > 会话 `model_id`。
+会话还可以绑定一个 Agent 档案（`agent_id`，创建或 `PATCH` 时传入；空值 = 默认档案）。档案保存「系统提示词 + 模型偏好 + 工具 allow/deny + 工具轮数上限」。这些接口由独立 `bicycle-agent` 服务提供并读写 `agent.db`，Router 不读取 Agent 档案也不提供 `/control/sessions*`。
 
-`/control/sessions` 是桌面端的富界面；`/v1/conversations` 是同一份 SQLite 历史的 OpenAI 兼容视图，两者读写同一份数据。
+`/control/sessions` 属于 `bicycle-agent`（`agent.db`）；`/v1/conversations` 属于 Router（`sessions.db`）的 OpenAI 兼容历史视图，两者数据完全独立。
 
 ### 2.5.1 `/control/v1`：版本化稳定控制面
 
@@ -272,7 +272,7 @@ data: {"model_id":"mock-model","phase":"done","received_bytes":128000,"total_byt
 
 `/v1/chat/completions`、`/v1/messages`、`/v1/responses` 与 `/v1/kb/query` 接受 Bicycle 扩展 `"model": "auto"`：
 
-- 路由端先用 `[routing] classifier_model` 做一次短分类（GBNF 约束到 `small_talk` / `kb_question` / `tool_use` / `long_context` / `code` / `other` 之一，默认最多 8 token）；分类模型不可达或输出不合法时退回关键词启发式；
+- 路由端先用 `[routing] classifier_model` 做一次短分类（GBNF 约束到 `small_talk` / `question` / `tool_use` / `long_context` / `code` / `other` 之一，默认最多 8 token）；分类模型不可达或输出不合法时退回关键词启发式；
 - 意图按 `[[routing.rules]]`（`intent` → `model`，可选 `device`）选择执行模型与优先节点；未命中规则时用 `default_model`；`device` 只是偏好，该节点不能服务或不健康时回退到正常调度；若规则指向外部上游模型，`/v1/chat/completions`、`/v1/messages`、`/v1/responses` 会按上游目标转发；
 - 响应里的 `model` 是真正执行的模型；配置示例见 `examples/config.toml` 的 `[routing]`；
 - `enabled = false` 时 `"auto"` 返回 400 `routing_failed`；具体模型 id 不受影响，原样透传。
@@ -382,7 +382,7 @@ timeout_secs = 300               # 连接/首包超时（秒）；SSE 流式正�
   - 严格区分 Jina（`documents` 键，返回 `{"model","object":"list","usage":{"prompt_tokens","total_tokens"},"results":[{"index","relevance_score"}]}`）与 TEI（`texts` 键，返回裸数组 `[{"index","score","text"?}]`）格式；支持 `top_n`（`<0` 报 400）、`return_text`、按分数降序排列，与 `format_response_rerank` 一致。
   - OpenAI 类上游匹配到模型时直接转发到上游根路径 `/rerank`。
   - 本地 worker 没有 cross-encoder rerank RPC，因此本地重排使用 `dispatch_embed` 批量计算 query 与文档的 embedding，以 `(1 + cosine) / 2`（映射到 `[0,1]`，单调等价于余弦相似度）作为相关性分数。**这是语义向量重排而非 cross-encoder logits**；分数语义在此显式说明。
-- `POST /apply-template`：使用请求中的 `chat_template`（优先）或模型 manifest 中内联的 Jinja 模板（含 `{{`/`{%`）渲染 `messages`，返回 `{"prompt":"..."}`；可通过 `tools`、`bos_token`、`eos_token`、`add_generation_prompt` 传参。GGUF 内嵌模板只存在于 worker 端 llama.cpp 引擎中，因此当没有内联模板可用时返回 501 `not_supported_error`，而不是编造 prompt。
+- `POST /apply-template`：路由端不引入模板引擎，聊天模板只在 worker 端（`worker-llama`）渲染；该端点返回 501 `not_supported_error`。
 - `POST /tokenize`、`POST /detokenize`：worker 协议没有词表 tokenize/detokenize RPC，路由端也不伪造 token id。省略 `content`/`tokens` 字段时按 llama.cpp 分支习惯返回 `{"tokens":[]}` / `{"content":""}`；传入文本或 token 列表时返回明确的 501 `not_supported_error`。
 - 音频/TTS 缺口：`/tts`、`/audio/speech` 返回 native 501 `not_supported_error`；`/audio/transcriptions` 返回 OpenAI 501；`/v1/audio/speech`、`/v1/audio/transcriptions` 沿用原有 501。WebSocket `/v1/realtime`、`/v1/systemone`、Vertex AI `:rawPredict`、resumable `/v1/stream` 未实现（返回路由默认 404）。
 

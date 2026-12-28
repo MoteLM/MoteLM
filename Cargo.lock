@@ -611,7 +611,6 @@ dependencies = [
  "if-addrs 0.16.0",
  "libc",
  "mdns-sd",
- "minijinja",
  "qrcodegen",
  "rand 0.9.5",
  "reqwest",

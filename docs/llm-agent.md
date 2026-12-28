@@ -259,31 +259,9 @@ let handle = runtime.spawn(prompt); // tokio::spawn inside
 
 ### 迁移进度
 
-1. **已完成：上下文层**。router 在回放历史前用 `bicycle_llm::context` 做 token
-   预算裁剪；`read_file` 的窗口实现由独立 crate 提供。
-2. **已完成：移除 router 的 agent 执行器**。`agent/host.rs`、`agent/runner.rs`
-   已删除，`/v1` 不再在服务端执行工具；`auto_execute_tools` 扩展字段也已按上游 SDK 请求类型移除（作为未知键忽略）。
-3. **已完成：MCP / workspace / policy / 工具信封 / GBNF / 档案模型迁入 llm**。
-   router 对它们的引用变成 `bicycle_llm` 的 re-export；`McpTools` 可以把 MCP
-   直接挂到独立 agent。router 的 `agent` 模块已删除，档案存储移到
-   `control/agents`。
-4. **控制面收尾**：`/control/audit` 与 `/control/mcp` 已移除；`AgentProfile`
-   模型和 SQLite `AgentStore` 也迁入 llm（`store` feature），router 只保留
-   `/control/agents` HTTP 适配器和会话上的 `agent_id` 元数据。
-5. **下一步**：在 router 侧实现 `Toolset` 适配器包装 KB，再由
-   `AgentRuntime::spawn` 启动完整 agent；之后可把 `/control/agents` 和桌面端
-   agent selector 一并迁到独立 llm 服务（或删除）。
-
-### 决策：Agent Profile 先保留为 UI preset
-
-`AgentProfile` 模型与 SQLite `AgentStore` 已在 `bicycle-llm`（`store` feature），
-但 `/control/agents` HTTP 适配器和会话 `agent_id` 元数据暂时留在 router，原因是：
-
-- 桌面端已有档案选择器与 CRUD 页面；
-- 独立 llm 目前没有自己的 HTTP 控制服务；
-- router 推理路径已经不读取档案，保留它不会造成 agent 逻辑耦合。
-
-等 `bicycle-llm` 提供控制 API 后，再把这两个端点与桌面 selector 一起迁走。
+1. **已完成：上下文层与 Agent 执行器迁移**。上下文预算、工具循环、MCP、workspace、policy、工具信封、GBNF 与档案模型均在 `bicycle-llm` / `bicycle-agent`；Router `/v1` 不在服务端执行工具。
+2. **已完成：控制面与数据拆分**。`/control/agents`、`/control/sessions*`、`/control/workspace*` 与 `agent.db` 由独立 `bicycle-agent` 服务持有；Router 不再包含 Agent 表、`agent_id`、`tool_trace` 或旧数据导入逻辑。
+3. **已完成：破坏性 schema 清理**。旧 `sessions.db` 中混存的 Agent 表/列不迁移、不保留；Router 启动时检测到旧 schema 会重建干净的 `sessions.db`。
 
 ## 4.5 SLM 级联：路由器 → SLM 执行 → 验证器 → 失败升级 LLM
 

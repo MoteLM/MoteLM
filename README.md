@@ -343,10 +343,9 @@ bicycle/
 │   │   └── src/
 │   │       ├── state.rs   # 共享 AppState（HTTP 组合根注入，提供各领域 Context）
 │   │       ├── server.rs  # 组合根：装配各服务并启动监听
-│   │       ├── control/   # 控制面领域：access/（配对、API Key）、agents/（Agent 档案）、models/（仓库、下载）、nodes/（发现、注册、worker_link、调度）
+│   │       ├── control/   # 控制面领域：access/（配对、API Key）、models/（仓库、下载）、nodes/（发现、注册、worker_link、调度）
 │   │       ├── inference/ # 推理领域：InferenceContext、放置与流式 pump（chat.rs）、embeddings.rs、SLM 路由、GBNF、tools.rs
-│   │       ├── conversations/ # 会话领域：store.rs（SQLite）+ service.rs（ConversationContext、轮次编排）
-│   │       ├── inference/kb.rs # 知识库模型宿主桥（KbHost → 路由 worker 调度/嵌入/生成）
+│   │       ├── conversations/ # 会话领域：store.rs（SQLite）+ service.rs（会话单飞锁）
 │   │       └── api/       # 薄传输适配层：v1/、control/、public.rs + auth.rs / errors.rs / sse.rs
 │   ├── worker-core/       # 手机端 Rust：同步、存储、状态机、队列、KV
 │   ├── worker-llama/      # LlamaEngine：llama.cpp 的 Engine 实现

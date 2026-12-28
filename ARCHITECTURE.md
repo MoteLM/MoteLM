@@ -56,7 +56,7 @@ crates/llm  crates/kb         crates/worker-llama          │
 | `crates/worker-android` | Rust / `jni` (`cdylib`) | Android JNI 胶水层，将 `worker-core` 与 `worker-llama` 导出为 `libbicycle_worker_android.so`，并提供跨进程引擎适配（`engine_service.rs` / `remote_engine.rs`） |
 | `crates/router` | Rust / `axum` / `tonic` / `sqlx` | PC 推理路由与模型中转控制面（可独立无头运行）：`state.rs`（`AppState`）、`server.rs`（组合根）、`db.rs`（`sqlx::migrate!`）、`control/{access,models,nodes}`、`inference/`（含 `routing.rs`、`grammar.rs`、`tools.rs`、`upstream/`、`embeddings.rs`）、`conversations/`（仅 `/v1` 会话历史与单飞锁）与薄 HTTP 层 `api/{v1,control,public,server}`。只依赖 `bicycle-protocol` 及 axum/tonic/sqlx/reqwest/TLS/发现等纯路由与中转能力，不依赖 `bicycle-llm`/`bicycle-agent`/`bicycle-kb`/`worker-llama`，默认构建不编译 `llama.cpp` |
 | `crates/local-worker` | Rust / `worker-core` / `worker-llama` | PC Local Worker 独立进程（`bicycle-local-worker` bin）：复用真实 worker gRPC 协议与会话栈，默认仅上报已下载的嵌入模型（`embedding_only`），也可配置为完整本机聊天 Worker；不再编入 Router 默认构建 |
-| `crates/agent` | Rust / `axum` / `bicycle-llm` / `sqlx` | PC 客户端 Agent 服务（`bicycle-agent` lib + bin，独立 token 仅监听回环）：桌面会话/消息（`agent.db`，启动时从旧 `sessions.db` 一次性非破坏导入）、Agent 档案、工作区沙箱、工具/上下文编排与 `/control/{sessions,agents,workspace}*` API；通过 HTTP `/v1/chat/completions` 调用 Router，携带 `x-request-id` 与 `x-bicycle-affinity` |
+| `crates/agent` | Rust / `axum` / `bicycle-llm` / `sqlx` | PC 客户端 Agent 服务（`bicycle-agent` lib + bin，独立 token 仅监听回环）：桌面会话/消息（独立 `agent.db`，不导入旧 Router 数据）、Agent 档案、工作区沙箱、工具/上下文编排与 `/control/{sessions,agents,workspace}*` API；通过 HTTP `/v1/chat/completions` 调用 Router，携带 `x-request-id` 与 `x-bicycle-affinity` |
 | `apps/desktop` | Tauri v2 + React 19 + TypeScript + Vite 7 + `pnpm` | PC 桌面控制台：`src-tauri` 为极薄外壳，启动时拉起 `bicycle-router`、`bicycle-agent`、`bicycle-kb-service` 并 spawn 独立 `bicycle-local-worker` 子进程，暴露 `router_access`、`agent_access`、`kb_access` 与 `pick_directory` IPC；`src/` 为管理前端，按服务拆分 Router / Agent / KB endpoint 与令牌（纯浏览器开发回退 `localStorage`） |
 | `apps/android` | Kotlin + Jetpack Compose + Gradle | Android Worker 应用：Compose 界面、扫码配对、前台常驻服务（`WorkerService`）、系统 NSD 发现、仓库浏览与同步队列，以及通过 AIDL 隔离托管的 `:llm` 推理进程 |
 | `evals/` | Markdown / JSON | 私有知识库评测语料与评测集（`evals/kb/`） |
@@ -176,9 +176,9 @@ crates/llm  crates/kb         crates/worker-llama          │
 
 ### 5.2 会话与推理编排
 
-- **历史与数据归属**：Router 的 `~/.bicycle/sessions.db` 仅保存 `/v1/conversations` 与 `/v1` 亲和/会话记录；桌面 Agent 会话、消息、Agent 档案、工作区授权与工具 trace 位于 `~/.bicycle/agent.db`（`crates/agent/migrations/agent`）。Agent 启动时将旧 `sessions.db` 中的桌面数据非破坏、幂等地一次性导入 `agent.db`，旧库不删除不改结构。手机 KV 仍只是临时缓存。
+- **历史与数据归属**：Router 的 `~/.bicycle/sessions.db` 仅保存 `/v1/conversations` 与 `stored_responses`（无 Agent 表/列）；桌面 Agent 会话、消息、Agent 档案、工作区授权与工具 trace 位于独立 `~/.bicycle/agent.db`（`crates/agent/migrations/agent`）。两套数据库完全独立；旧版混有 Agent 表的 `sessions.db` 按破坏性变更在启动时直接重建，不做数据迁移。手机 KV 仍只是临时缓存。
 - **编排入口**：推理放置与流式 pump 位于 `crates/router/src/inference/chat.rs`；桌面会话轮次编排/工具循环/上下文管理位于 `crates/agent/src/service.rs`，通过 `crates/agent/src/provider.rs` 以标准 HTTP `/v1` 调用 Router（不再直连 Router 内部 `Scheduler`/`worker_link`）。
-- **分词与模板在 Worker**：tokenizer 与聊天模板存在于 GGUF 内，由 `crates/worker-llama`（`minijinja`）在 Worker 侧执行，Router 不引入 tokenizer。
+- **分词与模板在 Worker**：tokenizer 与聊天模板存在于 GGUF 内，由 `crates/worker-llama`（`minijinja`）在 Worker 侧执行；Router 不引入 tokenizer 或模板引擎（`/apply-template` 返回 501）。
 
 ### 5.3 私有知识库（KB）数据流
 

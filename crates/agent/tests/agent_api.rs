@@ -1,4 +1,4 @@
-//! Agent service API, HTTP provider, cascade and legacy migration tests.
+//! Agent service API, HTTP provider and cascade tests.
 
 use std::{
     collections::VecDeque,
@@ -24,7 +24,7 @@ use bicycle_agent::{
     config::{AgentConfig, WorkspaceConfig},
     service::SessionRuntimes,
     state::AgentState,
-    store::{LegacyImportReport, SessionStore, import_legacy_sessions},
+    store::SessionStore,
     token::AgentToken,
 };
 use serde_json::{Value, json};
@@ -689,119 +689,6 @@ async fn cascade_escalates_slm_to_llm_over_http() {
         .collect();
     assert_eq!(models.first().map(String::as_str), Some("slm-model"));
     assert_eq!(models.last().map(String::as_str), Some("big-model"));
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[tokio::test]
-async fn legacy_sessions_db_is_imported_once_without_modifying_old_db() {
-    let dir = temp_dir("migration");
-    let legacy_path = dir.join("sessions.db");
-    let legacy = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&legacy_path)
-                .create_if_missing(true),
-        )
-        .await
-        .unwrap();
-    sqlx::query(
-        "CREATE TABLE sessions (
-            id TEXT PRIMARY KEY, model_id TEXT NOT NULL, title TEXT NOT NULL,
-            metadata TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL, agent_id TEXT
-        );
-        CREATE TABLE messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
-            role TEXT NOT NULL, content TEXT NOT NULL, token_count INTEGER,
-            created_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'complete',
-            model_id TEXT, device_id TEXT, prompt_tokens INTEGER,
-            completion_tokens INTEGER, finish_reason TEXT, error TEXT,
-            tool_trace TEXT
-        );
-        CREATE TABLE agents (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-            system_prompt TEXT NOT NULL DEFAULT '', model_id TEXT,
-            allowed_tools TEXT NOT NULL DEFAULT '[]', denied_tools TEXT NOT NULL DEFAULT '[]',
-            max_tool_rounds INTEGER NOT NULL DEFAULT 4,
-            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-        );
-        CREATE TABLE workspace_roots (path TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
-        CREATE TABLE tool_audit (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, tool TEXT NOT NULL, arguments TEXT NOT NULL,
-            ok INTEGER NOT NULL, outcome TEXT NOT NULL, elapsed_ms INTEGER NOT NULL,
-            session_id TEXT, created_at INTEGER NOT NULL
-        );",
-    )
-    .execute(&legacy)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO sessions (id, model_id, title, metadata, created_at, updated_at, agent_id)
-         VALUES ('s1', 'mock-model', '历史会话', '{\"workspace\":\"docs\"}', 100, 200, 'tools');
-         INSERT INTO messages (id, session_id, role, content, created_at, status, tool_trace)
-         VALUES (1, 's1', 'user', '你好', 101, 'complete', NULL),
-                (2, 's1', 'assistant', '你好！', 102, 'complete', '[]');
-         INSERT INTO agents (id, name, description, system_prompt, allowed_tools, denied_tools, max_tool_rounds, created_at, updated_at)
-         VALUES ('default', '自定义默认', '', '', '[]', '[]', 0, 10, 10),
-                ('reviewer', '审查助手', '', '', '[]', '[]', 2, 11, 11);
-         INSERT INTO workspace_roots (path, created_at) VALUES ('/tmp/external', 1);
-         INSERT INTO tool_audit (tool, arguments, ok, outcome, elapsed_ms, session_id, created_at)
-         VALUES ('read_file', '{}', 1, 'ok', 5, 's1', 103);",
-    )
-    .execute(&legacy)
-    .await
-    .unwrap();
-    legacy.close().await;
-
-    let before = std::fs::read(&legacy_path).unwrap();
-    let store = SessionStore::open(dir.join("agent.db")).await.unwrap();
-
-    let report = import_legacy_sessions(&store, &legacy_path).await.unwrap();
-    assert_eq!(
-        report,
-        LegacyImportReport {
-            already_done: false,
-            no_legacy_db: false,
-            sessions: 1,
-            messages: 2,
-            agents: 2,
-            workspace_roots: 1,
-            tool_audit: 1,
-        }
-    );
-    assert_eq!(
-        std::fs::read(&legacy_path).unwrap(),
-        before,
-        "legacy sessions.db must stay byte-for-byte unchanged"
-    );
-
-    let session = store.get("s1").await.unwrap().unwrap();
-    assert_eq!(session.title, "历史会话");
-    assert_eq!(session.workspace, "docs");
-    assert_eq!(session.agent_id.as_deref(), Some("tools"));
-    let messages = store.messages("s1").await.unwrap();
-    assert_eq!(messages.len(), 2);
-    assert_eq!(messages[1].content, "你好！");
-    let profile = bicycle_llm::agent::store::AgentStore::new(store.pool())
-        .get("default")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(profile.name, "自定义默认");
-    assert!(
-        store
-            .list_workspace_roots()
-            .await
-            .unwrap()
-            .contains(&PathBuf::from("/tmp/external"))
-    );
-
-    // Second run is a no-op via the migration marker.
-    let second = import_legacy_sessions(&store, &legacy_path).await.unwrap();
-    assert!(second.already_done);
-    assert_eq!(store.messages("s1").await.unwrap().len(), 2);
 
     let _ = std::fs::remove_dir_all(dir);
 }

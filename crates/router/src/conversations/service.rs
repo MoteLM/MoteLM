@@ -1,4 +1,4 @@
-//! Per-session single-flight locks shared by `/v1` and the KB assistant.
+//! Per-session single-flight locks shared by the Router `/v1` endpoints.
 //!
 //! A phone has a single KV slot, so two generations of the same conversation
 //! must never run at once. Locks live as long as the Router process.

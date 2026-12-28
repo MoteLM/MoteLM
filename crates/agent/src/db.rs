@@ -30,19 +30,6 @@ pub(crate) async fn connect_pool(
         .await
 }
 
-/// Read-only pool used to import legacy `sessions.db` without modifying it.
-pub(crate) async fn connect_readonly_pool(path: &Path) -> Result<SqlitePool, sqlx::Error> {
-    let options = SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(false)
-        .read_only(true)
-        .busy_timeout(Duration::from_secs(5));
-    SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
-        .await
-}
-
 /// Ephemeral pool for tests. One connection: every `:memory:` connection is a
 /// separate database.
 pub(crate) async fn in_memory_pool() -> Result<SqlitePool, sqlx::Error> {
