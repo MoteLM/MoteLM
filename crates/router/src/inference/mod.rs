@@ -4,7 +4,6 @@
 pub mod chat;
 pub mod embeddings;
 pub mod grammar;
-pub mod kb;
 pub mod metrics;
 pub mod routing;
 pub mod tool_stream;

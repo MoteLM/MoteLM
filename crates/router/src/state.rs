@@ -39,8 +39,6 @@ pub struct AppState {
     pub api_keys: Arc<ApiKeyStore>,
     /// Durable `/v1` conversation history (and `/v1` session affinity rows).
     pub sessions: Arc<SessionStore>,
-    /// Document collections, chunks and embeddings for the RAG assistant.
-    pub kb: Arc<bicycle_kb::KbStore>,
     /// One single-flight lock per session (a phone has a single KV slot).
     pub runtimes: SessionRuntimes,
     /// Model transfer queue and progress feed.
@@ -51,11 +49,6 @@ impl AppState {
     /// Model invocation dependencies (`inference::*`).
     pub fn inference(&self) -> InferenceContext {
         InferenceContext::from(self)
-    }
-
-    /// Knowledge base service dependencies (`bicycle_kb::service::*`).
-    pub fn kb_context(&self) -> bicycle_kb::service::KbContext<crate::inference::kb::RouterKbHost> {
-        crate::inference::kb::context_from_state(self)
     }
 }
 

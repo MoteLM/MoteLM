@@ -206,9 +206,7 @@ max_size_gb = 200
 default_ctx = 8192       # 默认上下文长度
 switch_busy_policy = "drain"
 
-# [local_worker]          # 预留配置段；需编译时加 `--features local-worker` 并启用代码中的 local_worker 启动项
-# enabled = false
-# n_gpu_layers = 0
+# 本机 Worker / Agent / 知识库服务配置见 examples/local-worker.toml、examples/agent.toml、examples/kb.toml
 
 [api]
 # key = "sk-..."         # 旧式单一 key；新 key 建议在 UI 里创建

@@ -49,10 +49,6 @@ pub struct RouterConfig {
     pub worker: WorkerDefaults,
     /// How phones are allowed to pair.
     pub pairing: PairingConfig,
-    /// Run this PC itself as a worker (local llama.cpp inference).
-    pub local_worker: LocalWorkerConfig,
-    /// Knowledge-base embedding model and local embedding node settings.
-    pub kb: KbConfig,
     /// Enable mDNS discovery (requires network support).
     pub mdns: bool,
     /// Enable the UDP broadcast fallback for networks that filter mDNS.
@@ -141,65 +137,6 @@ impl Default for PairingConfig {
     }
 }
 
-/// Knowledge-base embedding settings.
-///
-/// Short-term development standardizes on one strong multilingual model
-/// (`bge-m3-q4_k_m`). Once a collection is created its model is persisted in
-/// `kb_collections.embedding_model` and never switched behind the user's back.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KbConfig {
-    /// Default embedding model id when a collection omits `embedding_model` or
-    /// passes `"auto"`. Also warmed up on the local embedding node at startup.
-    pub embedding_model: String,
-    /// Automatically download the default embedding model in the background
-    /// when it is missing from the local repository.
-    pub auto_download_embedding_model: bool,
-    /// Run a dedicated local (PC loopback) worker for embeddings so KB
-    /// ingestion and retrieval work without a phone and without competing for
-    /// chat model memory on phone workers.
-    pub local_embedding: bool,
-}
-
-impl Default for KbConfig {
-    fn default() -> Self {
-        Self {
-            embedding_model: bicycle_protocol::manifest::DEFAULT_EMBEDDING_MODEL_ID.into(),
-            auto_download_embedding_model: true,
-            local_embedding: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LocalWorkerConfig {
-    /// Register the PC as a worker so models can run without a phone.
-    pub enabled: bool,
-    /// Device id in the registry and UI.
-    pub device_id: String,
-    /// Display name; empty uses `<router_name> (PC)`.
-    pub name: String,
-    /// Layers offloaded to the GPU backend. `<0` (default) = auto (all layers
-    /// when a GPU backend such as Metal is available), `0` = CPU only, `>0` =
-    /// exact layer count.
-    pub n_gpu_layers: i32,
-    /// Safety bound for the worker's model store, GiB.
-    pub quota_gb: u64,
-}
-
-impl Default for LocalWorkerConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            device_id: "pc-local".into(),
-            name: String::new(),
-            n_gpu_layers: -1,
-            quota_gb: 200,
-        }
-    }
-}
-
 /// Settings for the OpenAI-compatible API served on `/v1/*`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -252,8 +189,6 @@ impl Default for RouterConfig {
             },
             worker: WorkerDefaults::default(),
             pairing: PairingConfig::default(),
-            local_worker: LocalWorkerConfig::default(),
-            kb: KbConfig::default(),
             mdns: true,
             udp_discovery: true,
             auth_token: None,
@@ -546,22 +481,6 @@ mod tests {
         assert_eq!(config.api.default_max_tokens, 4096);
         assert_eq!(config.api.sampling.top_k, 40);
         assert_eq!(config.advertise_host, None);
-        assert_eq!(
-            config.kb.embedding_model,
-            bicycle_protocol::manifest::DEFAULT_EMBEDDING_MODEL_ID
-        );
-        assert!(config.kb.auto_download_embedding_model);
-        assert!(config.kb.local_embedding);
-    }
-
-    #[test]
-    fn kb_section_overrides_only_specified_fields() {
-        let config: RouterConfig = toml::from_str("[kb]\nlocal_embedding = false\n").unwrap();
-        assert!(!config.kb.local_embedding);
-        assert_eq!(
-            config.kb.embedding_model,
-            bicycle_protocol::manifest::DEFAULT_EMBEDDING_MODEL_ID
-        );
     }
 
     #[test]

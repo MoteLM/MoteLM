@@ -225,8 +225,8 @@ pub async fn default_model_id(state: &AppState, requested: Option<&str>) -> Opti
 }
 
 /// Default embedding model for native `/embeddings` and `/rerank`: explicit
-/// `model` (other than `"auto"`) > configured `[kb].embedding_model` (pinned to
-/// `bge-m3-q4_k_m` by default) > repository preferred embedding model.
+/// `model` (other than `"auto"`) > repository preferred embedding model
+/// (pinned `bge-m3-q4_k_m` when catalogued).
 ///
 /// Never picks whichever embedding model a worker happens to have loaded right
 /// now, and never falls back to a chat model.
@@ -242,7 +242,7 @@ pub async fn default_embedding_model_id(
     }
     state
         .repo
-        .preferred_embedding_model(Some(&state.config.kb.embedding_model))
+        .preferred_embedding_model(None)
         .map(|manifest| manifest.id)
 }
 

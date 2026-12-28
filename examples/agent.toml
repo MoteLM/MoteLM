@@ -1,0 +1,24 @@
+# PC 客户端 Agent 服务配置示例（~/.bicycle/agent.toml）
+
+[agent]
+bind = "127.0.0.1"
+port = 0                       # 0 = 启动时动态分配回环端口
+router_url = "http://127.0.0.1:8443"
+# router_api_key 通常由桌面启动器注入 runtime-only key；独立运行时在此填写。
+router_api_key = ""
+default_ctx = 8192
+default_max_tokens = 4096
+timeout_secs = 3600
+
+# SLM 级联：model="auto" 或显式使用 slm_model 的会话先由 SLM 执行，
+# 验证器拒绝后升级到 escalation_model。
+slm_model = ""
+escalation_model = ""
+
+[agent.workspace]
+roots = ["/Users/me/projects", "D:/work"]
+
+[agent.retry]
+max_retries = 3
+base_delay_ms = 1000
+max_delay_ms = 8000

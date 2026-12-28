@@ -475,7 +475,6 @@ async fn build_app(upstreams: Vec<UpstreamProvider>) -> axum::Router {
     };
     let repo = Arc::new(ModelRepository::open(repo_root).unwrap());
     let downloads = DownloadManager::new(repo.clone(), 1).unwrap();
-    let kb = Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap());
     build_router(AppState {
         config: Arc::new(config),
         repo,
@@ -488,7 +487,6 @@ async fn build_app(upstreams: Vec<UpstreamProvider>) -> axum::Router {
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
-        kb,
     })
 }
 

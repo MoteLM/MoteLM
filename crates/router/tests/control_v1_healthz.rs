@@ -148,7 +148,6 @@ async fn make_app(
         control_token,
         api_keys: Arc::new(ApiKeyStore::in_memory()),
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
-        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
     });
@@ -511,7 +510,6 @@ async fn control_v1_end_to_end_worker_load_unload_sync_and_downloads() {
         control_token: ControlToken::new(launch_token),
         api_keys: Arc::new(ApiKeyStore::in_memory()),
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
-        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
     });

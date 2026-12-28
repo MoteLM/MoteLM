@@ -150,7 +150,6 @@ async fn make_app(dir: &Path, api_key: Option<&str>, control_token: Option<Contr
         control_token,
         api_keys: Arc::new(ApiKeyStore::in_memory()),
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
-        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
     });

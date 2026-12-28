@@ -1,7 +1,7 @@
 //! Embedding placement and dispatch on the worker pool (domain layer).
 //!
-//! Shared by `POST /v1/embeddings`, knowledge-base ingestion/queries and
-//! router-side tools. Knows nothing about HTTP.
+//! Shared by `POST /v1/embeddings` and the native `/embeddings` / `/rerank`
+//! surfaces. Knows nothing about HTTP.
 
 use bicycle_protocol::v1::{EmbedRequest, EmbedResponse, router_message, worker_message};
 use tokio::time;
@@ -65,9 +65,6 @@ impl From<EmbedError> for ChatError {
 const EMBED_SESSION_ID: &str = "embeddings";
 
 /// Route an embedding batch and wait for the worker's single reply frame.
-///
-/// Shared with the knowledge base, which embeds documents and queries on the
-/// same worker pool.
 pub async fn dispatch_embed(
     ctx: &InferenceContext,
     request: &EmbedRequest,

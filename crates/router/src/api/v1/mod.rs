@@ -6,7 +6,6 @@ pub mod chat;
 pub mod completions;
 pub mod conversations;
 pub mod embeddings;
-pub mod kb;
 pub mod models;
 pub mod responses;
 
@@ -43,8 +42,6 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         )
         .route("/v1/completions", post(completions::completions))
         .route("/v1/embeddings", post(embeddings::embeddings))
-        // Knowledge base assistant: retrieval + cited answer.
-        .route("/v1/kb/query", post(kb::query))
         // Known but unsupported OpenAI surface: a structured error beats a
         // bare 404 from the router's fallback.
         .route("/v1/moderations", post(unsupported_endpoint))

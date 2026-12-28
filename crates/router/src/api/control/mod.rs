@@ -2,7 +2,6 @@
 
 pub mod api_keys;
 pub mod downloads;
-pub mod kb;
 pub mod logs;
 pub mod overview;
 pub mod pairing;
@@ -75,19 +74,6 @@ fn console_routes() -> Router<AppState> {
                 .delete(api_keys::delete_key),
         )
         .route("/api-keys/{id}/rotate", post(api_keys::rotate_key))
-        .route(
-            "/kb/collections",
-            get(kb::list_collections).post(kb::create_collection),
-        )
-        .route("/kb/collections/{id}", delete(kb::delete_collection))
-        .route(
-            "/kb/collections/{id}/documents",
-            get(kb::list_documents).post(kb::add_document),
-        )
-        .route("/kb/collections/{id}/search", post(kb::search))
-        .route("/kb/query", post(kb::console_query))
-        .route("/kb/documents/{id}/chunks", get(kb::list_chunks))
-        .route("/kb/documents/{id}", delete(kb::delete_document))
 }
 
 pub fn routes(_state: &AppState) -> Router<AppState> {

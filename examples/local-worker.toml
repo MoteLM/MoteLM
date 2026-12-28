@@ -1,0 +1,14 @@
+# PC Local Worker 独立进程配置示例（~/.bicycle/local-worker.toml）
+
+[local_worker]
+data_dir = "C:/Users/me/.bicycle"
+# repo_path = "D:/models"      # 默认 <data_dir>/repo
+router_grpc_url = "http://127.0.0.1:8444"
+device_id = "pc-local"
+name = "PC Local Worker"
+# GPU 加速：<0 自动（有 GPU 后端时卸载全部层），0 = 纯 CPU，>0 = 指定层数。
+n_gpu_layers = -1
+quota_gb = 200
+embedding_only = true          # true 仅上报已下载嵌入模型；false 作为完整本机 Worker
+device_token = ""              # 空则用桌面注入的 env、持久化 token 或 pairing.json 首次配对
+scan_interval_secs = 2

@@ -403,11 +403,11 @@ x-bicycle-affinity: <agent_session_id>
 
 ### Phase 4：Router 进一步去耦合（KB / 本地推理）
 
-- [ ] 将 `bicycle-kb`、`/v1/kb/query`、`/control/kb/*` 移出 Router 默认构建，独立为 PC 客户端知识库服务。
-- [ ] 将 `local-embeddings` / `local-worker`（`worker-core` + `worker-llama`）从 Router 默认依赖和进程内任务中移出：
+- [x] 将 `bicycle-kb`、`/v1/kb/query`、`/control/kb/*` 移出 Router 默认构建，独立为 PC 客户端知识库服务。
+- [x] 将 `local-embeddings` / `local-worker`（`worker-core` + `worker-llama`）从 Router 默认依赖和进程内任务中移出：
   - 作为独立 PC Local Worker 进程运行
   - 经回环 gRPC 连接 Router，与手机 Worker 同一协议
-- [ ] Router 依赖收敛为：`bicycle-protocol` + axum / tonic / sqlx / reqwest / TLS / 发现等纯路由与中转能力。
+- [x] Router 依赖收敛为：`bicycle-protocol` + axum / tonic / sqlx / reqwest / TLS / 发现等纯路由与中转能力。
 
 ---
 

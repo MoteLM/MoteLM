@@ -1,0 +1,11 @@
+# PC 客户端知识库服务配置示例（~/.bicycle/kb.toml）
+
+[kb]
+bind = "127.0.0.1"
+port = 0                       # 0 = 启动时动态分配回环端口
+router_url = "http://127.0.0.1:8443"
+# router_api_key 通常由桌面启动器注入 runtime-only key；独立运行时在此填写。
+router_api_key = ""
+embedding_model = "bge-m3-q4_k_m"
+default_max_tokens = 4096
+timeout_secs = 3600

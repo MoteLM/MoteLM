@@ -95,9 +95,6 @@ async fn ephemeral_ports_propagate_to_pairing_and_model_pull() {
         },
         ..RouterConfig::default()
     };
-    config.local_worker.enabled = false;
-    config.kb.local_embedding = false;
-    config.kb.auto_download_embedding_model = false;
     config.log.file = false;
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
@@ -381,9 +378,6 @@ async fn run_with_ready_fails_when_port_equals_worker_port() {
         },
         ..RouterConfig::default()
     };
-    config.local_worker.enabled = false;
-    config.kb.local_embedding = false;
-    config.kb.auto_download_embedding_model = false;
     config.log.file = false;
 
     let ready_called = Arc::new(AtomicBool::new(false));
@@ -432,9 +426,6 @@ async fn run_with_ready_fails_when_worker_port_is_already_bound() {
         },
         ..RouterConfig::default()
     };
-    config.local_worker.enabled = false;
-    config.kb.local_embedding = false;
-    config.kb.auto_download_embedding_model = false;
     config.log.file = false;
 
     let ready_called = Arc::new(AtomicBool::new(false));

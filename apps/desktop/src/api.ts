@@ -41,6 +41,7 @@ interface Access {
 
 let cachedRouter: Access | null = null;
 let cachedAgent: Access | null = null;
+let cachedKb: Access | null = null;
 
 /**
  * Last known router endpoint, for non-fetch consumers such as `<img>` URLs.
@@ -96,6 +97,22 @@ export async function getAgentAccess(): Promise<Access> {
   return cachedAgent;
 }
 
+/**
+ * Where the PC knowledge base service lives and its independent KB token.
+ */
+export async function getKbAccess(): Promise<Access> {
+  if (cachedKb) return cachedKb;
+  try {
+    cachedKb = await invoke<Access>("kb_access");
+  } catch {
+    cachedKb = {
+      endpoint: localStorage.getItem("bicycle.kbEndpoint") ?? "http://127.0.0.1:8446",
+      token: localStorage.getItem("bicycle.kbToken") ?? "",
+    };
+  }
+  return cachedKb;
+}
+
 async function fetchJson<T>(endpoint: string, token: string, path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${endpoint}${path}`, {
     ...init,
@@ -128,6 +145,11 @@ async function controlFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 async function agentFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const { endpoint, token } = await getAgentAccess();
+  return fetchJson<T>(endpoint, token, path, init);
+}
+
+async function kbFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const { endpoint, token } = await getKbAccess();
   return fetchJson<T>(endpoint, token, path, init);
 }
 
@@ -564,22 +586,22 @@ export async function streamChat(
 // --------------------------------------------------------------- knowledge
 
 export const fetchKbCollections = () =>
-  controlFetch<KbCollection[]>("/control/kb/collections");
+  kbFetch<KbCollection[]>("/control/kb/collections");
 
 export const createKbCollection = (name: string, embedding_model: string) =>
-  controlFetch<KbCollection>("/control/kb/collections", {
+  kbFetch<KbCollection>("/control/kb/collections", {
     method: "POST",
     body: JSON.stringify({ name, embedding_model }),
   });
 
 export const deleteKbCollection = (id: string) =>
-  controlFetch<{ deleted: string }>(
+  kbFetch<{ deleted: string }>(
     `/control/kb/collections/${encodeURIComponent(id)}`,
     { method: "DELETE" },
   );
 
 export const fetchKbDocuments = (collectionId: string) =>
-  controlFetch<KbDocument[]>(
+  kbFetch<KbDocument[]>(
     `/control/kb/collections/${encodeURIComponent(collectionId)}/documents`,
   );
 
@@ -588,19 +610,19 @@ export const addKbDocument = (
   name: string,
   content: string,
 ) =>
-  controlFetch<KbDocument>(
+  kbFetch<KbDocument>(
     `/control/kb/collections/${encodeURIComponent(collectionId)}/documents`,
     { method: "POST", body: JSON.stringify({ name, content }) },
   );
 
 export const deleteKbDocument = (id: string) =>
-  controlFetch<{ deleted: string }>(
+  kbFetch<{ deleted: string }>(
     `/control/kb/documents/${encodeURIComponent(id)}`,
     { method: "DELETE" },
   );
 
 export const searchKb = (collectionId: string, query: string, topK = 4) =>
-  controlFetch<{ hits: KbChunkHit[] }>(
+  kbFetch<{ hits: KbChunkHit[] }>(
     `/control/kb/collections/${encodeURIComponent(collectionId)}/search`,
     { method: "POST", body: JSON.stringify({ query, top_k: topK }) },
   );
@@ -646,7 +668,7 @@ export const browseWorkspaceDirs = (path: string) =>
   );
 
 export const fetchKbChunks = (documentId: string, limit = 200, offset = 0) =>
-  controlFetch<KbChunk[]>(
+  kbFetch<KbChunk[]>(
     `/control/kb/documents/${encodeURIComponent(documentId)}/chunks?limit=${limit}&offset=${offset}`,
   );
 
@@ -656,7 +678,7 @@ export const queryKb = (
   query: string,
   topK = 4,
 ) =>
-  controlFetch<KbQueryResponse>("/control/kb/query", {
+  kbFetch<KbQueryResponse>("/control/kb/query", {
     method: "POST",
     body: JSON.stringify({
       model,

@@ -9,10 +9,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use bicycle_kb::{
-    KbError,
-    service::{KbServiceError, KbUpstreamError},
-};
 use bicycle_protocol::{openai::ErrorResponse, v1::ErrorCode};
 use serde::Serialize;
 
@@ -341,25 +337,6 @@ impl IntoResponse for DownloadError {
     }
 }
 
-pub(crate) fn kb_error_into_response(err: KbError) -> Response {
-    match err {
-        KbError::CollectionNotFound(id) => control_error(
-            StatusCode::NOT_FOUND,
-            format!("collection {id:?} not found"),
-        ),
-        KbError::DocumentNotFound(id) => {
-            control_error(StatusCode::NOT_FOUND, format!("document {id:?} not found"))
-        }
-        KbError::DimensionMismatch { expected, got } => control_error(
-            StatusCode::BAD_REQUEST,
-            format!("embedding dimension mismatch: expected {expected}, got {got}"),
-        ),
-        KbError::Db(err) => internal(err),
-        KbError::Migrate(err) => internal(err),
-        KbError::Io(err) => internal(err),
-    }
-}
-
 /// API key store failure on `/control/api-keys` (keeps its OpenAI-shaped body).
 impl IntoResponse for ApiKeyError {
     fn into_response(self) -> Response {
@@ -381,104 +358,6 @@ impl IntoResponse for ApiKeyError {
             }
         }
     }
-}
-
-/// Map a domain [`KbServiceError`] onto the wire envelope used by KB endpoints.
-///
-/// Both `/v1/kb/query` and `/control/kb/query` historically returned the
-/// OpenAI-shaped query errors; control management endpoints return
-/// `ControlError` for validation and the chat mapping for worker embeds.
-pub(crate) fn kb_service_error_into_response(err: KbServiceError) -> Response {
-    match err {
-        KbServiceError::InvalidInput {
-            message,
-            param,
-            code,
-        } => match (param, code) {
-            (None, None) => control_error(StatusCode::BAD_REQUEST, message),
-            (param, code) => openai_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
-                message,
-                param,
-                code,
-            ),
-        },
-        KbServiceError::ModelNotFound { model, openai } => {
-            let message = format!("The model `{model}` does not exist.");
-            if openai {
-                openai_error(
-                    StatusCode::NOT_FOUND,
-                    "invalid_request_error",
-                    message,
-                    Some("model"),
-                    Some("model_not_found"),
-                )
-            } else {
-                control_error(StatusCode::NOT_FOUND, message)
-            }
-        }
-        KbServiceError::CollectionNotFound { message, openai } => {
-            if openai {
-                openai_error(
-                    StatusCode::NOT_FOUND,
-                    "invalid_request_error",
-                    message,
-                    Some("collection_id"),
-                    Some("collection_not_found"),
-                )
-            } else {
-                control_error(StatusCode::NOT_FOUND, message)
-            }
-        }
-        KbServiceError::Kb(err) => kb_error_into_response(err),
-        KbServiceError::Upstream(KbUpstreamError {
-            status,
-            kind,
-            message,
-            param,
-            code,
-        }) => openai_error(
-            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            &kind,
-            message,
-            param.as_deref(),
-            code.as_deref(),
-        ),
-        KbServiceError::SessionBusy => openai_error(
-            StatusCode::CONFLICT,
-            "invalid_request_error",
-            "Another knowledge base query is already running for this collection.",
-            None,
-            Some("session_busy"),
-        ),
-        KbServiceError::WorkerFailed { code, message } => openai_error(
-            StatusCode::BAD_GATEWAY,
-            "server_error",
-            format!("worker error ({code}): {message}"),
-            None,
-            Some("worker_error"),
-        ),
-        KbServiceError::Timeout => openai_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "server_error",
-            "The worker did not answer in time.",
-            None,
-            Some("worker_timeout"),
-        ),
-        KbServiceError::Disconnected => openai_error(
-            StatusCode::BAD_GATEWAY,
-            "server_error",
-            "The worker connection closed.",
-            None,
-            Some("worker_disconnected"),
-        ),
-    }
-}
-
-/// Compatibility wrapper returning `Response` for handlers not using `Result`.
-pub fn kb_service_error_response(err: KbServiceError) -> Response {
-    kb_service_error_into_response(err)
 }
 
 /// Compatibility wrappers for handlers returning `Response`.
@@ -521,10 +400,6 @@ pub enum RouterError {
     #[error(transparent)]
     Link(#[from] LinkError),
     #[error(transparent)]
-    Kb(#[from] KbError),
-    #[error(transparent)]
-    KbService(#[from] KbServiceError),
-    #[error(transparent)]
     ApiKey(#[from] ApiKeyError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
@@ -537,10 +412,6 @@ pub enum RouterError {
 impl RouterError {
     pub(crate) fn bad_request(message: impl Into<String>) -> Self {
         Self::BadRequest(message.into())
-    }
-
-    pub(crate) fn not_found(message: impl Into<String>) -> Self {
-        Self::NotFound(message.into())
     }
 
     pub(crate) fn conflict(message: impl Into<String>) -> Self {
@@ -577,8 +448,6 @@ impl IntoResponse for RouterError {
             .into_response(),
             Self::Download(err) => err.into_response(),
             Self::Link(err) => err.into_response(),
-            Self::Kb(err) => kb_error_into_response(err),
-            Self::KbService(err) => kb_service_error_into_response(err),
             Self::ApiKey(err) => err.into_response(),
             Self::Registry(err) => internal(err),
             Self::Pairing(err) => internal(err),

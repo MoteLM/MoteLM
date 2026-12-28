@@ -478,12 +478,14 @@ name = "bicycle-desktop"
 version = "0.1.0"
 dependencies = [
  "bicycle-agent",
+ "bicycle-kb-service",
  "bicycle-router",
  "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
 ]
 
@@ -497,6 +499,31 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "bicycle-kb-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-extra",
+ "bicycle-kb",
+ "bicycle-protocol",
+ "clap",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -529,6 +556,27 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "bicycle-local-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bicycle-protocol",
+ "bicycle-router",
+ "bicycle-worker-core",
+ "bicycle-worker-llama",
+ "clap",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "toml 1.2.3+spec-1.1.0",
+ "tonic",
  "tracing",
  "tracing-subscriber",
 ]
@@ -567,10 +615,8 @@ dependencies = [
  "axum",
  "axum-extra",
  "base64 0.22.1",
- "bicycle-kb",
  "bicycle-protocol",
  "bicycle-worker-core",
- "bicycle-worker-llama",
  "clap",
  "hex",
  "hyper-util",

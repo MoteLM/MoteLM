@@ -136,7 +136,6 @@ impl Engine for ScriptedEngine {
 
 struct Fixture {
     app: Router,
-    control_token: String,
     dir: PathBuf,
 }
 
@@ -153,7 +152,6 @@ async fn fixture(name: &str, engine: Box<dyn Engine>, routing: RoutingConfig) ->
     );
 
     let pairing = Arc::new(PairingManager::load_or_create(&dir, "Test-PC").unwrap());
-    let control_token = pairing.identity().token.clone();
     let pairing_secret = pairing.pairing_secret().0;
     let registry = Arc::new(std::sync::Mutex::new(
         DeviceRegistry::load(dir.join("devices.json")).unwrap(),
@@ -211,13 +209,8 @@ async fn fixture(name: &str, engine: Box<dyn Engine>, routing: RoutingConfig) ->
         sessions: Arc::new(SessionStore::open_in_memory().await.unwrap()),
         runtimes: Default::default(),
         downloads,
-        kb: Arc::new(bicycle_kb::KbStore::open_in_memory().await.unwrap()),
     });
-    Fixture {
-        app,
-        control_token,
-        dir,
-    }
+    Fixture { app, dir }
 }
 
 fn routing_config(classifier: &str) -> RoutingConfig {
@@ -359,57 +352,6 @@ async fn auto_is_rejected_when_routing_is_disabled() {
     let (status, response) = chat(&app, "auto", "你好").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
     assert_eq!(response["error"]["code"], "routing_failed");
-    std::fs::remove_dir_all(dir).ok();
-}
-
-#[tokio::test]
-async fn kb_query_also_routes() {
-    let Fixture {
-        app,
-        control_token,
-        dir,
-    } = fixture(
-        "kb",
-        Box::new(MockEngine::new(["tool_use"])),
-        routing_config(SLM),
-    )
-    .await;
-    let token = control_token.as_str();
-
-    let (status, collection) = call(
-        &app,
-        "POST",
-        "/control/kb/collections",
-        Some(token),
-        Some(json!({ "name": "手册", "embedding_model": EMBED })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{collection}");
-    let collection_id = collection["id"].as_str().unwrap().to_owned();
-    let (status, document) = call(
-        &app,
-        "POST",
-        &format!("/control/kb/collections/{collection_id}/documents"),
-        Some(token),
-        Some(json!({ "name": "员工手册.md", "content": "员工每年享有 10 天带薪年假。" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{document}");
-
-    let (status, response) = call(
-        &app,
-        "POST",
-        "/v1/kb/query",
-        Some("test-key"),
-        Some(json!({
-            "model": "auto",
-            "collection_id": collection_id,
-            "query": "年假有几天？"
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{response}");
-    assert_eq!(response["model"], BIG);
     std::fs::remove_dir_all(dir).ok();
 }
 

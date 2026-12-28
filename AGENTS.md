@@ -18,7 +18,9 @@
   - `crates/worker-llama/`：基于 `llama-sys` 的 `Engine` 实现与 `minijinja` 聊天模板
   - `crates/worker-android/`：Android JNI 桥接（导出 `libbicycle_worker_android.so`）
   - `crates/agent/`：PC 客户端 Agent 服务（`bicycle-agent` lib + bin）：桌面会话/消息、Agent 档案、工作区沙箱、工具与上下文编排、独立 `agent.db` 与独立 Agent token；只通过 HTTP `/v1` 调用 Router，不依赖 Router 内部模块
-  - `crates/router/`：PC 推理路由与模型中转控制面（分层结构：`state.rs`、`server.rs`、`db.rs`、`control/{access,models,nodes}`、`inference/`、`conversations/`（仅 `/v1` 会话历史）与薄 HTTP 层 `api/{v1,control,public,server}`；默认仅开启 `local-embeddings`，不依赖 `bicycle-llm`/`bicycle-agent`，`--no-default-features` 可跳过本地 `llama.cpp`）
+  - `crates/kb-service/`：PC 客户端知识库服务（`bicycle-kb-service` lib + bin）：持有 `kb.db`、`/control/kb/*` 与 `/v1/kb/query`，只通过 HTTP `/v1` 调用 Router
+  - `crates/local-worker/`：PC Local Worker 独立进程（`bicycle-local-worker` bin）：复用 `worker-core` + `worker-llama`，经回环 gRPC 连接 Router；默认仅嵌入模型，`--all-models`/配置可作完整本机 Worker
+  - `crates/router/`：PC 推理路由与模型中转控制面（分层结构：`state.rs`、`server.rs`、`db.rs`、`control/{access,models,nodes}`、`inference/`、`conversations/`（仅 `/v1` 会话历史）与薄 HTTP 层 `api/{v1,control,public,server}`；只依赖 `bicycle-protocol` 与纯路由/中转依赖，不依赖 `bicycle-llm`/`bicycle-agent`/`bicycle-kb`/`worker-llama`，默认构建不编译 `llama.cpp`）
 - **`evals/`**：私有知识库评测语料与数据集（`evals/kb/`）
 - **`docs/`**：开发环境、协议、HTTP API、会话、知识库、Agent、Android App 与 `llama.cpp` 等专题文档
 - **`examples/`**：配置模板与 Python 调用 / 端到端示例
@@ -33,12 +35,12 @@
 
 1. **目录分层**：`crates/` 保持纯 Rust 无 GUI（`crates/llm` 可含 CLI/TUI）；平台 GUI 与操作系统集成代码放入 `apps/`。
 2. **依赖底座**：`crates/protocol` 与 `crates/llama-sys` 不得依赖任何其他内部 crate；`crates/kb` 与 `crates/llm` 仅依赖 `crates/protocol`。
-3. **极薄桌面壳**：`apps/desktop/src-tauri/src/main.rs` 仅负责加载配置、按序进程内拉起 `bicycle-router` 与 `bicycle-agent` 以及暴露 `router_access`、`agent_access` 与 `pick_directory` IPC。**禁止**将路由端或 Agent 业务逻辑写入 `apps/desktop/src-tauri`。前端 `apps/desktop/src/api.ts` 按服务拆分 Router / Agent endpoint 与令牌，并保留纯浏览器开发时的 `localStorage` 回退。
-4. **单一 Worker 链路**：PC 本机嵌入节点 / 本机 Worker（`crates/router/src/control/nodes/local_worker.rs`，Cargo feature `local-embeddings` 默认开启，`local-worker` 可选）必须复用 `worker-core` + `worker-llama` 并经回环 gRPC 连接自身，不要新增第二套推理路径。
-5. **三层鉴权隔离与 Agent 独立令牌**：`/v1/*`（API Key）、Router `/control/*`（配对令牌）与 `/models/*` 及 gRPC（设备 Token）三类凭证严格隔离、互不复用；`api_keys.json` 的 `require_auth` 一旦置位，不得回退到开放模式。Agent `/control/*` 使用独立 Agent token（`agent-token.json`/运行时注入）；桌面启动器用 runtime-only `/v1` key 让 Agent 调用 Router，该 key 只在内存中验证、不落盘。
+3. **极薄桌面壳**：`apps/desktop/src-tauri/src/main.rs` 仅负责加载配置、拉起 `bicycle-router` / `bicycle-agent` / `bicycle-kb-service` 并 spawn 独立 `bicycle-local-worker` 子进程，以及暴露 `router_access`、`agent_access`、`kb_access` 与 `pick_directory` IPC。**禁止**将路由端、Agent 或 KB 业务逻辑写入 `apps/desktop/src-tauri`。前端 `apps/desktop/src/api.ts` 按服务拆分 Router / Agent / KB endpoint 与令牌，并保留纯浏览器开发时的 `localStorage` 回退。
+4. **单一 Worker 链路**：PC Local Worker（`crates/local-worker`，独立进程 `bicycle-local-worker`）必须复用 `worker-core` + `worker-llama` 并经回环 gRPC 连接 Router，与手机 Worker 走同一协议，不要新增第二套推理路径；Router 不得默认依赖或内嵌 `worker-core`/`worker-llama`/`llama.cpp`。
+5. **三层鉴权隔离与本地服务独立令牌**：`/v1/*`（API Key）、Router `/control/*`（配对令牌）与 `/models/*` 及 gRPC（设备 Token）三类凭证严格隔离、互不复用；`api_keys.json` 的 `require_auth` 一旦置位，不得回退到开放模式。Agent 与 KB 服务各自使用独立 token（`agent-token.json` / `kb-token.json` 或运行时注入）；桌面启动器用 runtime-only `/v1` key 让本地服务调用 Router，该 key 只在内存中验证、不落盘。
 6. **分词与模板留在 Worker 侧**：tokenizer 与聊天模板位于 GGUF 内，由 `crates/worker-llama` 处理；不要在 `crates/router` 引入 tokenizer 依赖。
-7. **薄 HTTP handler 与增量迁移**：`crates/router/src/api/` 的 HTTP handler 仅做传输适配，委托领域服务（`control/`、`inference/`、`conversations/`、`bicycle-kb`）处理，不直接操作 `worker_link`；`crates/agent/src/api/` 同样只做传输适配；SQLite 迁移通过内嵌 `sqlx::migrate!`（`crates/router/migrations/app` 管理 `sessions.db`，`crates/agent/migrations/agent` 管理 `agent.db`，`crates/kb/migrations` 管理 `kb.db`）执行，且只增不破坏旧库。
-8. **Router / Agent 边界**：`crates/router` 不得依赖 `bicycle-llm` 或 `bicycle-agent`，不得承载 Agent 会话/档案/工作区业务；`crates/agent` / `crates/llm` 不得依赖 Router 内部模块（`AppState`、`Scheduler`、`worker_link`、`chat::dispatch_chat`），只能通过标准 HTTP `/v1` 调用 Router；内部扩展只使用可忽略的可选 HTTP 头（`x-bicycle-affinity`、placement 响应头、grammar 头）。
+7. **薄 HTTP handler 与增量迁移**：`crates/router/src/api/`、`crates/agent/src/api/` 与 `crates/kb-service/src/api/` 的 HTTP handler 仅做传输适配，委托领域服务处理，不直接操作 `worker_link`；SQLite 迁移通过内嵌 `sqlx::migrate!`（`crates/router/migrations/app` 管理 `sessions.db`，`crates/agent/migrations/agent` 管理 `agent.db`，`crates/kb/migrations` 管理 `kb.db`）执行，且只增不破坏旧库。
+8. **Router / 本地服务边界**：`crates/router` 不得依赖 `bicycle-llm`、`bicycle-agent`、`bicycle-kb` 或 `worker-llama`，不得承载 Agent 会话/档案/工作区/KB/本地推理业务；`crates/agent`、`crates/kb-service` 与 `crates/llm` 不得依赖 Router 内部模块（`AppState`、`Scheduler`、`worker_link`、`chat::dispatch_chat`），只能通过标准 HTTP `/v1` 调用 Router；内部扩展只使用可忽略的可选 HTTP 头（`x-bicycle-affinity`、placement 响应头、grammar 头）。
 
 ---
 
@@ -52,6 +54,8 @@ cargo build --workspace          # 完整编译（含 apps/desktop/src-tauri 与
 cargo test --workspace           # 全量单元与集成测试
 cargo run -p bicycle-router      # 无头启动 PC Router（默认数据目录 ~/.bicycle）
 cargo run -p bicycle-agent       # 独立启动 PC Agent 服务（需配置 router_url/router_api_key）
+cargo run -p bicycle-kb-service  # 独立启动 PC 知识库服务（需配置 router_url/router_api_key）
+cargo run -p bicycle-local-worker # 独立启动 PC Local Worker（连接 router_grpc_url）
 ```
 
 单包测试与真实模型测试：
@@ -62,6 +66,8 @@ cargo test -p bicycle-llm
 cargo test -p bicycle-kb
 cargo test -p bicycle-router
 cargo test -p bicycle-agent
+cargo test -p bicycle-kb-service
+cargo test -p bicycle-local-worker
 BICYCLE_TEST_MODEL=/path/to/model.gguf cargo test -p bicycle-worker-llama --test real_model
 ```
 
