@@ -40,8 +40,8 @@
 - PC 仓库与手机同步：多源下载（含国内镜像）、HTTP Range 断点续传、双重 SHA-256 校验、`SyncTasks` 同步队列、软配额与 LRU
 - 推理与兼容 API：单 slot 流式生成与取消、模型切换与常驻恢复、Embedding（`PROTOCOL_VERSION = 2`）、OpenAI 全套文本/会话/Responses 接口及 Anthropic `/v1/messages`
 - PC 本机节点：默认启用 `local-embeddings` 专用回环嵌入节点服务私有知识库（`bicycle-kb`）；完整 PC 聊天 Worker 位于可选 Cargo feature `local-worker` 下，复用同一套 gRPC / runner / `LlamaEngine` 链路
-- 私有知识库与 Agent 核心：`crates/kb`（分块、SQLite `kb.db` 向量/BM25 混合检索、带引用回答）与 `crates/llm`（独立 LLM/agent 核心、MCP 客户端、小模型工具循环）
-- PC 桌面控制台（`apps/desktop`）：概览、设备与配对、模型仓库、知识库、API 密钥、对话（含 Agent Trace）、日志
+- 私有知识库与 Agent 核心：`desktop/crates/kb`（分块、SQLite `kb.db` 向量/BM25 混合检索、带引用回答）与 `desktop/crates/llm`（独立 LLM/agent 核心、MCP 客户端、小模型工具循环）
+- PC 桌面控制台（`desktop`）：概览、设备与配对、模型仓库、知识库、API 密钥、对话（含 Agent Trace）、日志
 
 **收尾项与 V1 验收标准**
 
@@ -57,7 +57,7 @@
 
 ### V2：多机扩展
 
-- **V2.1 数据并行**：完善多手机 Worker 池调度、会话亲和、前缀缓存与失败重派（`crates/router/src/control/nodes/scheduler.rs` 已预埋模型匹配、亲和、电量/温度门禁与算力系数）。
+- **V2.1 数据并行**：完善多手机 Worker 池调度、会话亲和、前缀缓存与失败重派（`core/crates/router/src/control/nodes/scheduler.rs` 已预埋模型匹配、亲和、电量/温度门禁与算力系数）。
 - **V2.2 流水线并行**：验证 `llama.cpp` 原生 `rpc-server` 后端、按层切分与 micro-batch 填充。
 - **多 slot 并发**：在单机内存与算力允许时开放 `n_seq_max`。
 

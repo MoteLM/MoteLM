@@ -1,6 +1,6 @@
 # Bicycle 架构总览
 
-> 本文档描述仓库**当前实际落地**的架构、目录分层、运行时进程模型、通信协议与核心数据流（已迁移至 `apps/` + `crates/` 结构，并已合入 `router` 分层重构与独立 PC 客户端服务拆分：`bicycle-agent`、`bicycle-kb-service`、`bicycle-local-worker`）。模型生命周期与温控策略见 [docs/model-lifecycle.md](docs/model-lifecycle.md)，硬件估算与 V2/V3 演进路线见 [docs/roadmap.md](docs/roadmap.md)。
+> 本文档描述仓库**当前实际落地**的架构、目录分层、运行时进程模型、通信协议与核心数据流（已拆分为可独立构建的 `core/`、`desktop/`、`android/` 三个顶层项目，并已合入 `router` 分层重构与独立 PC 客户端服务拆分：`bicycle-agent`、`bicycle-kb-service`、`bicycle-local-worker`）。模型生命周期与温控策略见 [docs/model-lifecycle.md](docs/model-lifecycle.md)，硬件估算与 V2/V3 演进路线见 [docs/roadmap.md](docs/roadmap.md)。
 
 ---
 
@@ -11,7 +11,7 @@
 四大核心设计原则：
 
 1. **控制面与数据面分离**：PC 负责模型仓库、设备发现、配对鉴权、请求调度、知识库与会话历史持久化；Worker（Android 手机或 PC 本机 Worker / 本地嵌入节点）负责模型加载、分词/聊天模板渲染与推理计算。
-2. **协议先行且前后端解耦**：两端通过强类型 gRPC 双向长流通信；PC 桌面前端与 Router 通过标准 HTTP API 通信，`crates/router` 可完全脱离桌面端无头运行。
+2. **协议先行且前后端解耦**：两端通过强类型 gRPC 双向长流通信；PC 桌面前端与 Router 通过标准 HTTP API 通信，`core/crates/router` 可完全脱离桌面端无头运行。
 3. **把手机当不可靠节点**：任何手机操作都可能因锁屏、杀后台、断网、过热或 OOM 失败；PC 端持久化全部历史（SQLite `sessions.db`）与知识库（SQLite `kb.db`），手机仅持临时 KV 缓存，并配备心跳超时、指数退避重连与结构化错误帧。
 4. **Android 推理进程隔离**：手机端将 `llama.cpp` 推理隔离在独立 `:llm` 进程中，native 崩溃或 OOM 不会拖垮主进程与下载服务，卸载模型时可彻底归还内存。
 
@@ -19,47 +19,51 @@
 
 ## 2. 代码仓库分层与模块依赖
 
-仓库按职责拆分为两层：**`crates/`**（纯 Rust 核心引擎、核心业务、协议与桥接，全部无 GUI；`crates/llm` 含 CLI/TUI）与 **`apps/`**（终端壳层：界面交互与操作系统集成）。
+仓库按职责拆分为三个可独立构建的顶层项目：**`core/`**（纯 Rust 核心引擎、协议与桥接，全部无 GUI）、**`desktop/`**（Tauri/React 控制台与上层产品 crate；`desktop/crates/llm` 含 CLI/TUI）与 **`android/`**（Android Worker 应用）。`desktop/` 目前通过 path 依赖使用 `core/` 中的 `protocol` 与 `router`；`android/` 通过相对路径编译 `core/` 中的 JNI 库。`core/` 不依赖 `desktop/` 或 `android/`。
 
 ### 2.1 内部目录依赖图
 
 ```
           [PC 桌面端]                              [Android 手机端]
-         apps/desktop                                apps/android
+         desktop                                android
                │                                           │ (Gradle 构建为 .so)
                ▼                                           ▼
-         crates/router                           crates/worker-android
+     desktop/src-tauri                          core/crates/worker-android
           │    │    │                                      │
   ┌───────┘    │    └───────────────┐          ┌───────────┤
   ▼            ▼                    ▼          ▼           │
-crates/llm  crates/kb         crates/worker-llama          │
-               │                    │          │           │
-               │                    ▼          ▼           │
-               │           crates/llama-sys  crates/worker-core
-               │                    │          │           │
-               │                    ▼          │           │
-               │          third_party/llama.cpp│           │
-               │                               │           │
-               └──────────────────► crates/protocol ◄──────┘
+desktop/crates/agent  desktop/crates/kb   core/crates/worker-llama
+  │                    │                    │          │
+  ▼                    │                    ▼          ▼
+desktop/crates/llm     │           core/crates/llama-sys  core/crates/worker-core
+  │                    │                    │          │
+  │                    │                    ▼          │
+  │                    │          third_party/llama.cpp│
+  │                    │                               │
+  └────────────────────┴──────────► core/crates/protocol ◄──────┘
+               │
+               └──────── path 依赖 ──► core/crates/router
 ```
 
 ### 2.2 各目录职责速查
 
 | 目录 | 语言 / 技术栈 | 职责 |
 |---|---|---|
-| `crates/protocol` | Rust / Protobuf (`prost`, `tonic`) | 最底层共享底座（无内部依赖）：gRPC `worker.proto`（`PROTOCOL_VERSION = 2`）、OpenAI（`async-openai` 0.43）/ Anthropic（`anthropic` 0.5）线格式与共享类型、模型清单（`MANIFEST_SCHEMA_VERSION = 1`）、配对/TLS 证书工具、状态枚举、错误码，以及共享工具协议、GBNF grammar、token 预算与沙箱工作区工具 |
-| `crates/llama-sys` | Rust / CMake / `bindgen` | 最底层 FFI 底座（无内部依赖）：`third_party/llama.cpp`（固定 `v1.2.0`，按需 shallow clone）的原始绑定，支持 CPU、Vulkan 与 macOS Metal |
-| `crates/llm` | Rust / `tokio` / `ratatui` / `rmcp` | 独立 LLM/agent 核心（`bicycle-llm` lib + CLI/TUI bin，仅依赖 `crates/protocol`）：OpenAI / Anthropic provider 客户端、上下文预算与压缩、MCP 客户端、小模型工具循环、可选 SQLite `store` feature（供 `bicycle-agent` 管理 Agent 档案） |
-| `crates/kb` | Rust / `sqlx`（可选 `service`：`axum`/`reqwest`） | 知识库核心与可选 PC 服务：默认仅依赖 `crates/protocol`，提供文档分块、SQLite（`kb.db`）向量/BM25 混合检索、带引用 RAG 编排；`service` feature 增加 `bicycle-kb-service` 二进制、独立 KB token、`/control/kb/*` 与 `/v1/kb/query`，通过 Router HTTP `/v1` 调用模型 |
-| `crates/worker-core` | Rust / `tokio` / `tonic` | 平台无关的 Worker 核心：gRPC 会话与自动重连、HTTP Range 模型同步与 SHA-256 校验、存储配额与 LRU 淘汰、模型加载/切换/卸载状态机、请求队列与 `Engine` 抽象 |
-| `crates/worker-llama` | Rust / `minijinja` | 基于 `llama-sys` 实现 `worker-core` 的 `Engine` trait：GGUF 加载、mmap、聊天模板渲染、流式生成、取消与 Embedding |
-| `crates/worker-android` | Rust / `jni` (`cdylib`) | Android JNI 胶水层，将 `worker-core` 与 `worker-llama` 导出为 `libbicycle_worker_android.so`，并提供跨进程引擎适配（`engine_service.rs` / `remote_engine.rs`） |
-| `crates/router` | Rust / `axum` / `tonic` / `sqlx` | PC 推理路由与模型中转控制面（可独立无头运行）：`state.rs`（`AppState`）、`server.rs`（组合根）、`db.rs`（`sqlx::migrate!`）、`control/{access,models,nodes}`、`inference/`（含 `routing.rs`、`grammar.rs`、`tools.rs`、`upstream/`、`embeddings.rs`）、`conversations/`（仅 `/v1` 会话历史与单飞锁）与薄 HTTP 层 `api/{v1,control,public,server}`。只依赖 `bicycle-protocol` 及 axum/tonic/sqlx/reqwest/TLS/发现等纯路由与中转能力，不依赖 `bicycle-llm`/`bicycle-agent`/`bicycle-kb`/`worker-llama`，默认构建不编译 `llama.cpp` |
-| `crates/local-worker` | Rust / `worker-core` / `worker-llama` | PC Local Worker 独立进程（`bicycle-local-worker` bin）：复用真实 worker gRPC 协议与会话栈，默认仅上报已下载的嵌入模型（`embedding_only`），也可配置为完整本机聊天 Worker；不再编入 Router 默认构建 |
-| `crates/agent` | Rust / `axum` / `bicycle-llm` / `sqlx` | PC 客户端 Agent 服务（`bicycle-agent` lib + bin，独立 token 仅监听回环）：桌面会话/消息（独立 `agent.db`，不导入旧 Router 数据）、Agent 档案、工作区沙箱、工具/上下文编排与 `/control/{sessions,agents,workspace}*` API；通过 HTTP `/v1/chat/completions` 调用 Router，携带 `x-request-id` 与 `x-bicycle-affinity` |
-| `apps/desktop` | Tauri v2 + React 19 + TypeScript + Vite 7 + `pnpm` | PC 桌面控制台：`src-tauri` 为极薄外壳，启动时拉起 `bicycle-router`、`bicycle-agent`、`bicycle-kb-service` 并 spawn 独立 `bicycle-local-worker` 子进程，暴露 `router_access`、`agent_access`、`kb_access` 与 `pick_directory` IPC；`src/` 为管理前端，按服务拆分 Router / Agent / KB endpoint 与令牌（纯浏览器开发回退 `localStorage`） |
-| `apps/android` | Kotlin + Jetpack Compose + Gradle | Android Worker 应用：Compose 界面、扫码配对、前台常驻服务（`WorkerService`）、系统 NSD 发现、仓库浏览与同步队列，以及通过 AIDL 隔离托管的 `:llm` 推理进程 |
-| `evals/` | Markdown / JSON | 私有知识库评测语料与评测集（`evals/kb/`） |
+| `core/crates/protocol` | Rust / Protobuf (`prost`, `tonic`) | 最底层共享底座（无内部依赖）：gRPC `worker.proto`（`PROTOCOL_VERSION = 2`）、OpenAI（`async-openai` 0.43）/ Anthropic（`anthropic` 0.5）线格式与共享类型、模型清单（`MANIFEST_SCHEMA_VERSION = 1`）、配对/TLS 证书工具、状态枚举、错误码，以及共享工具协议、GBNF grammar、token 预算与沙箱工作区工具 |
+| `core/crates/llama-sys` | Rust / CMake / `bindgen` | 最底层 FFI 底座（无内部依赖）：`third_party/llama.cpp`（固定 `v1.2.0`，按需 shallow clone）的原始绑定，支持 CPU、Vulkan 与 macOS Metal |
+| `desktop/crates/llm` | Rust / `tokio` / `ratatui` / `rmcp` | 独立 LLM/agent 核心（`bicycle-llm` lib + CLI/TUI bin，仅依赖 `core/crates/protocol`）：OpenAI / Anthropic provider 客户端、上下文预算与压缩、MCP 客户端、小模型工具循环、可选 SQLite `store` feature（供 `bicycle-agent` 管理 Agent 档案） |
+| `desktop/crates/kb` | Rust / `sqlx`（可选 `service`：`axum`/`reqwest`） | 知识库核心与可选 PC 服务：默认仅依赖 `core/crates/protocol`，提供文档分块、SQLite（`kb.db`）向量/BM25 混合检索、带引用 RAG 编排；`service` feature 增加 `bicycle-kb-service` 二进制、独立 KB token、`/control/kb/*` 与 `/v1/kb/query`，通过 Router HTTP `/v1` 调用模型 |
+| `core/crates/worker-core` | Rust / `tokio` / `tonic` | 平台无关的 Worker 核心：gRPC 会话与自动重连、HTTP Range 模型同步与 SHA-256 校验、存储配额与 LRU 淘汰、模型加载/切换/卸载状态机、请求队列与 `Engine` 抽象 |
+| `core/crates/worker-llama` | Rust / `minijinja` | 基于 `llama-sys` 实现 `worker-core` 的 `Engine` trait：GGUF 加载、mmap、聊天模板渲染、流式生成、取消与 Embedding |
+| `core/crates/worker-android` | Rust / `jni` (`cdylib`) | Android JNI 胶水层，将 `worker-core` 与 `worker-llama` 导出为 `libbicycle_worker_android.so`，并提供跨进程引擎适配（`engine_service.rs` / `remote_engine.rs`） |
+| `core/crates/router` | Rust / `axum` / `tonic` / `sqlx` | PC 推理路由与模型中转控制面（可独立无头运行）：`state.rs`（`AppState`）、`server.rs`（组合根）、`db.rs`（`sqlx::migrate!`）、`control/{access,models,nodes}`、`inference/`（含 `routing.rs`、`grammar.rs`、`tools.rs`、`upstream/`、`embeddings.rs`）、`conversations/`（仅 `/v1` 会话历史与单飞锁）与薄 HTTP 层 `api/{v1,control,public,server}`。只依赖 `bicycle-protocol` 及 axum/tonic/sqlx/reqwest/TLS/发现等纯路由与中转能力，不依赖 `bicycle-llm`/`bicycle-agent`/`bicycle-kb`/`worker-llama`，默认构建不编译 `llama.cpp` |
+| `core/crates/local-worker` | Rust / `worker-core` / `worker-llama` | PC Local Worker 独立进程（`bicycle-local-worker` bin）：复用真实 worker gRPC 协议与会话栈，默认仅上报已下载的嵌入模型（`embedding_only`），也可配置为完整本机聊天 Worker；不再编入 Router 默认构建 |
+| `desktop/crates/agent` | Rust / `axum` / `bicycle-llm` / `sqlx` | PC 客户端 Agent 服务（`bicycle-agent` lib + bin，独立 token 仅监听回环）：桌面会话/消息（独立 `agent.db`，不导入旧 Router 数据）、Agent 档案、工作区沙箱、工具/上下文编排与 `/control/{sessions,agents,workspace}*` API；通过 HTTP `/v1/chat/completions` 调用 Router，携带 `x-request-id` 与 `x-bicycle-affinity` |
+| `desktop` | Tauri v2 + React 19 + TypeScript + Vite 7 + `pnpm` | PC 桌面控制台：`src-tauri` 为极薄外壳，启动时拉起 `bicycle-router`、`bicycle-agent`、`bicycle-kb-service` 并 spawn 独立 `bicycle-local-worker` 子进程，暴露 `router_access`、`agent_access`、`kb_access` 与 `pick_directory` IPC；`src/` 为管理前端，按服务拆分 Router / Agent / KB endpoint 与令牌（纯浏览器开发回退 `localStorage`） |
+| `android` | Kotlin + Jetpack Compose + Gradle | Android Worker 应用：Compose 界面、扫码配对、前台常驻服务（`WorkerService`）、系统 NSD 发现、仓库浏览与同步队列，以及通过 AIDL 隔离托管的 `:llm` 推理进程 |
+| `desktop/evals/` | Markdown / JSON | 私有知识库评测语料与评测集（`desktop/evals/kb/`） |
+| `core/examples/` | TOML / Python | Router 与 Local Worker 配置，以及 OpenAI 兼容 `/v1` 调用示例 |
+| `desktop/examples/` | TOML / Python | Agent / KB 配置与调用示例 |
 
 ---
 
@@ -125,10 +129,10 @@ crates/llm  crates/kb         crates/worker-llama          │
 ### 3.2 真实操作系统进程
 
 - **PC 端：1 个主进程**
-  - **桌面模式**：Tauri 应用（`apps/desktop/src-tauri/src/main.rs`）启动时在**同一进程内**先拉起 `bicycle-router`，取得实际监听端口后拉起 `bicycle-agent` 与 `bicycle-kb-service`（两者只通过回环 HTTP `/v1` 调用 Router，使用 runtime-only API key），并以独立子进程 spawn `bicycle-local-worker`（附带系统 WebView 渲染进程显示 React 页面）。
+  - **桌面模式**：Tauri 应用（`desktop/src-tauri/src/main.rs`）启动时在**同一进程内**先拉起 `bicycle-router`，取得实际监听端口后拉起 `bicycle-agent` 与 `bicycle-kb-service`（两者只通过回环 HTTP `/v1` 调用 Router，使用 runtime-only API key），并以独立子进程 spawn `bicycle-local-worker`（附带系统 WebView 渲染进程显示 React 页面）。
   - **无头模式**：直接运行 `bicycle-router` 可执行文件，仅 1 个后台进程。
   - **PC Local Worker（独立进程）**：`bicycle-local-worker` 可执行文件以独立进程运行，经回环 gRPC `:8444` 按与手机 Worker 相同的协议连接 Router，直接读取 PC 仓库中的 GGUF 文件；默认 `embedding_only = true` 仅上报已下载的嵌入模型，配置 `--all-models` / `embedding_only = false` 时也作为完整本机聊天 Worker。Router 不再在默认构建或进程内启动 llama.cpp。
-- **Android 端：每台手机 2 个进程**（见 `apps/android/app/src/main/AndroidManifest.xml`）
+- **Android 端：每台手机 2 个进程**（见 `android/app/src/main/AndroidManifest.xml`）
   - **主进程 `dev.bicycle.app`**：托管 Compose UI 与前台常驻服务 `WorkerService`（通过 JNI 运行 `worker-core`）。
   - **推理进程 `dev.bicycle.app:llm`**：托管 `LlmService`（`android:process=":llm"`，通过 JNI 运行 `llama.cpp`）。卸载模型或发生 native 崩溃/OOM 时仅影响 `:llm` 进程。
 
@@ -176,13 +180,13 @@ crates/llm  crates/kb         crates/worker-llama          │
 
 ### 5.2 会话与推理编排
 
-- **历史与数据归属**：Router 的 `~/.bicycle/sessions.db` 仅保存 `/v1/conversations` 与 `stored_responses`（无 Agent 表/列）；桌面 Agent 会话、消息、Agent 档案、工作区授权与工具 trace 位于独立 `~/.bicycle/agent.db`（`crates/agent/migrations/agent`）。两套数据库完全独立；旧版混有 Agent 表的 `sessions.db` 按破坏性变更在启动时直接重建，不做数据迁移。手机 KV 仍只是临时缓存。
-- **编排入口**：推理放置与流式 pump 位于 `crates/router/src/inference/chat.rs`；桌面会话轮次编排/工具循环/上下文管理位于 `crates/agent/src/service.rs`，通过 `crates/agent/src/provider.rs` 以标准 HTTP `/v1` 调用 Router（不再直连 Router 内部 `Scheduler`/`worker_link`）。
-- **分词与模板在 Worker**：tokenizer 与聊天模板存在于 GGUF 内，由 `crates/worker-llama`（`minijinja`）在 Worker 侧执行；Router 不引入 tokenizer 或模板引擎（`/apply-template` 返回 501）。
+- **历史与数据归属**：Router 的 `~/.bicycle/sessions.db` 仅保存 `/v1/conversations` 与 `stored_responses`（无 Agent 表/列）；桌面 Agent 会话、消息、Agent 档案、工作区授权与工具 trace 位于独立 `~/.bicycle/agent.db`（`desktop/crates/agent/migrations/agent`）。两套数据库完全独立；旧版混有 Agent 表的 `sessions.db` 按破坏性变更在启动时直接重建，不做数据迁移。手机 KV 仍只是临时缓存。
+- **编排入口**：推理放置与流式 pump 位于 `core/crates/router/src/inference/chat.rs`；桌面会话轮次编排/工具循环/上下文管理位于 `desktop/crates/agent/src/service.rs`，通过 `desktop/crates/agent/src/provider.rs` 以标准 HTTP `/v1` 调用 Router（不再直连 Router 内部 `Scheduler`/`worker_link`）。
+- **分词与模板在 Worker**：tokenizer 与聊天模板存在于 GGUF 内，由 `core/crates/worker-llama`（`minijinja`）在 Worker 侧执行；Router 不引入 tokenizer 或模板引擎（`/apply-template` 返回 501）。
 
 ### 5.3 私有知识库（KB）数据流
 
-- **入库**：文档经 KB 服务 `/control/kb/*` 提交 → `crates/kb` 分块 → `crates/kb`（`service` feature）通过 Router `/v1/embeddings` 生成向量 → 原子写入 `~/.bicycle/kb.db`。
+- **入库**：文档经 KB 服务 `/control/kb/*` 提交 → `desktop/crates/kb` 分块 → `desktop/crates/kb`（`service` feature）通过 Router `/v1/embeddings` 生成向量 → 原子写入 `~/.bicycle/kb.db`。
 - **检索与回答**：问题经 KB 服务 `/v1/kb/query` 或 `/control/kb/query` 发起 → 向量 + BM25 混合检索 top-k → 拼入带编号参考资料 → 通过 Router `/v1/chat/completions` 生成带引用 `[n]` 的回答。
 
 ### 5.4 配对、发现与自动重连

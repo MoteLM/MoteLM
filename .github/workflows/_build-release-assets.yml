@@ -123,12 +123,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           prefix-key: release-desktop
+          workspaces: |
+            desktop -> target
+            core -> target
 
       - name: 缓存 llama.cpp 源码
         uses: actions/cache@v6
         with:
           path: third_party/llama.cpp
-          key: llama-cpp-${{ runner.os }}-${{ hashFiles('crates/llama-sys/build.rs') }}
+          key: llama-cpp-${{ runner.os }}-${{ hashFiles('core/crates/llama-sys/build.rs') }}
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v6
@@ -140,10 +143,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+          cache-dependency-path: desktop/pnpm-lock.yaml
 
       - name: 安装前端依赖
-        run: pnpm --dir apps/desktop install --frozen-lockfile
+        run: pnpm --dir desktop install --frozen-lockfile
 
       - name: 配置 macOS 签名与公证（可选）
         id: macos_signing
@@ -206,7 +209,7 @@ jobs:
           if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             unset APPLE_SIGNING_IDENTITY
           fi
-          pnpm --dir apps/desktop tauri build
+          pnpm --dir desktop tauri build
 
       - name: 公证并装订 macOS DMG
         if: matrix.platform == 'macos' && steps.macos_signing.outputs.signed == 'true'
@@ -219,9 +222,9 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          dmgs=(target/release/bundle/dmg/*.dmg)
+          dmgs=(desktop/target/release/bundle/dmg/*.dmg)
           if [ "${#dmgs[@]}" -eq 0 ]; then
-            echo "::error::未在 target/release/bundle/dmg 找到 macOS DMG 产物。"
+            echo "::error::未在 desktop/target/release/bundle/dmg 找到 macOS DMG 产物。"
             exit 1
           fi
 
@@ -259,7 +262,7 @@ jobs:
           CI: "true"
           # Ubuntu 24.04 上避免 linuxdeploy 内置旧版 strip 处理 .relr.dyn 时崩溃
           NO_STRIP: "true"
-        run: pnpm --dir apps/desktop tauri build
+        run: pnpm --dir desktop tauri build
 
       - name: 清理临时 Apple API 私钥文件
         if: always() && matrix.platform == 'macos'
@@ -270,6 +273,7 @@ jobs:
 
       - name: 构建无界面 bicycle-router 二进制（headless）
         shell: bash
+        working-directory: core
         run: cargo build --release -p bicycle-router --no-default-features
 
       - name: 整理桌面端发布产物
@@ -284,8 +288,8 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
 
-          # apps/desktop/src-tauri 属于根 Cargo workspace 成员，产物位于根 target/release/bundle
-          bundle_root="target/release/bundle"
+          # desktop/src-tauri 属于 desktop Cargo workspace 成员，产物位于 desktop/target/release/bundle
+          bundle_root="desktop/target/release/bundle"
           case "${RUNNER_OS}" in
             Linux)
               patterns=(
@@ -326,13 +330,13 @@ jobs:
             exit 1
           fi
 
-          version="$(cargo metadata --no-deps --format-version 1 | node -e "const m = JSON.parse(require('fs').readFileSync(0, 'utf8')); const p = m.packages.find((x) => x.name === 'bicycle-router'); if (!p || !p.version) process.exit(1); process.stdout.write(p.version);" | tr -d '\r\n')"
+          version="$(cargo metadata --manifest-path core/Cargo.toml --no-deps --format-version 1 | node -e "const m = JSON.parse(require('fs').readFileSync(0, 'utf8')); const p = m.packages.find((x) => x.name === 'bicycle-router'); if (!p || !p.version) process.exit(1); process.stdout.write(p.version);" | tr -d '\r\n')"
           if [ -z "${version}" ]; then
             echo "::error::无法从 cargo metadata 解析 bicycle-router 版本号。"
             exit 1
           fi
 
-          router_bin="target/release/bicycle-router${ROUTER_EXT}"
+          router_bin="core/target/release/bicycle-router${ROUTER_EXT}"
           if [ ! -f "${router_bin}" ]; then
             echo "::error::未找到无界面 bicycle-router 二进制产物：${router_bin}"
             exit 1
@@ -477,6 +481,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           prefix-key: release-android
+          workspaces: core -> target
 
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v6
@@ -485,7 +490,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: third_party/llama.cpp
-          key: llama-cpp-${{ runner.os }}-${{ hashFiles('crates/llama-sys/build.rs') }}
+          key: llama-cpp-${{ runner.os }}-${{ hashFiles('core/crates/llama-sys/build.rs') }}
 
       - name: 检查并补装 Android SDK 36 与 NDK 28.2.13676358
         run: |
@@ -513,7 +518,7 @@ jobs:
         run: |
           set -euo pipefail
           keystore_path="${RUNNER_TEMP}/bicycle-android-release.jks"
-          props_path="apps/android/keystore.properties"
+          props_path="android/keystore.properties"
           rm -f "${keystore_path}" "${props_path}"
 
           if [ -n "${ANDROID_KEYSTORE_BASE64}" ] \
@@ -586,14 +591,14 @@ jobs:
           fi
 
       - name: 构建 Android APK (assembleRelease)
-        # 已配置正式签名时写入 apps/android/keystore.properties；否则 build.gradle.kts 自动回退到 debug 签名
-        run: ./apps/android/gradlew -p apps/android :app:assembleRelease --stacktrace
+        # 已配置正式签名时写入 android/keystore.properties；否则 build.gradle.kts 自动回退到 debug 签名
+        run: ./android/gradlew -p android :app:assembleRelease --stacktrace
 
       - name: 清理临时 Android 签名材料
         if: always()
         run: |
           set -euo pipefail
-          rm -f "${RUNNER_TEMP}/bicycle-android-release.jks" apps/android/keystore.properties
+          rm -f "${RUNNER_TEMP}/bicycle-android-release.jks" android/keystore.properties
 
       - name: 整理 Android 发布产物
         shell: bash
@@ -603,7 +608,7 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
 
-          apks=(apps/android/app/build/outputs/apk/release/*.apk)
+          apks=(android/app/build/outputs/apk/release/*.apk)
           if [ "${#apks[@]}" -eq 0 ]; then
             echo "::error::未找到 Android release APK 产物。"
             exit 1

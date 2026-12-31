@@ -2,7 +2,7 @@
 
 > 版本：v1.2.0（`ggml-org/llama.cpp`，注释标签指向 commit `7b923e6`）
 > 位置：`third_party/llama.cpp`（未提交；缺失时 `llama-sys/build.rs` 自动 shallow clone）
-> 绑定：`crates/llama-sys`（核心原始 FFI）、`crates/llama-server-sys`（server 原始 FFI）、`crates/worker-llama`（`LlamaEngine`）
+> 绑定：`core/crates/llama-sys`（核心原始 FFI）、`core/crates/llama-server-sys`（server 原始 FFI）、`core/crates/worker-llama`（`LlamaEngine`）
 
 ## 1. 获取源码
 
@@ -49,7 +49,7 @@ Bicycle 优先绑定它们底下的库接口；`llama-server` 例外，见 §3�
 | `tools/rpc` | `rpc-server`，跨设备流水线并行 | V2.2 再接入（Android 上交叉编译 `rpc-server`，见 [roadmap.md](roadmap.md) §4.1） |
 | `tools/mtmd` | 多模态（mmproj） | V3 |
 | `tools/fit-params` | 按内存推算加载参数 | 不绑定 CLI；`worker-llama` 自己按模型元数据与可用内存推导（见 §4） |
-| `tools/server` | `llama-server`：核心调度（`server-context`）与 HTTP/OAI 应用（`server.cpp` + `main.cpp`） | 由 `crates/llama-server-sys` 经 C shim 绑定 `server.cpp` 的入口，见 §3 |
+| `tools/server` | `llama-server`：核心调度（`server-context`）与 HTTP/OAI 应用（`server.cpp` + `main.cpp`） | 由 `core/crates/llama-server-sys` 经 C shim 绑定 `server.cpp` 的入口，见 §3 |
 | `cli`、`completion`、`connect`、`tts`、`cvector-generator`、`export-lora`、`tuning`、`results` | 上层应用与实验工具 | 不绑定（router 自己实现 OpenAI API） |
 | `common/` | 工具共用的 C++ 库：Jinja 聊天模板、采样封装、语法转换等 | 仅作为 `server-context` 的依赖被链接（`llama-server-sys`）；`worker-llama` 不直接使用 |
 
@@ -57,7 +57,7 @@ Bicycle 优先绑定它们底下的库接口；`llama-server` 例外，见 §3�
 需要的是它们依赖的库函数。当前已绑定 `llama_*`（推理、分词、模板、采样、
 量化、元数据）与 `gguf_*`（文件检查）。
 
-## 3. llama-server 绑定（`crates/llama-server-sys`）
+## 3. llama-server 绑定（`core/crates/llama-server-sys`）
 
 `tools/server` 是 C++ 应用，没有公开 C API。`server.cpp` 的入口只有外部链接，
 没有任何头文件声明它们，直接 `bindgen` 也不可行（参数含 `common_params` 等 C++
@@ -103,7 +103,7 @@ cargo test -p bicycle-llama-server-sys --test smoke -- --nocapture
 - 默认自动调优（Android 端 `EnginePrefs.autoTune`）：按 `/proc/meminfo` 的
   `MemAvailable`、模型元数据（权重大小、层数、KV 头数、head 维度、
   训练上下文）推导 KV 精度、上下文上限、批大小、加载方式与 GPU 卸载。
-  规则在 `crates/worker-llama/src/tuning.rs`，纯函数并有单测。
+  规则在 `core/crates/worker-llama/src/tuning.rs`，纯函数并有单测。
 - 参数优先级统一为：**用户指定 > CPU 校准 > 引擎自动**。`EnginePrefs` 只把
   需要覆盖的值放进 options JSON；未下发的字段才由引擎推导或校准。
 - CPU 校准（`ThreadCalibration` / `LlamaEngine::calibrate_threads`）用 32 token

@@ -28,19 +28,19 @@
 
 | 模块 | 内容 | 处置 |
 |---|---|---|
-| `crates/protocol/src/manifest.rs` | manifest 校验、id/sha256 规则 | 保留 |
-| `crates/protocol/src/pairing.rs` | 二维码载荷、指纹格式 | 保留字段，语义调整为 pairing secret |
-| `crates/protocol/src/state.rs` | `DiskState` / `RuntimeState` / `SyncPhase` / `SwitchPhase` / `BusyPolicy` / `Backend` | 保留，补齐会话状态 |
-| `crates/protocol/src/config.rs` | `LoadConfig` / `SamplingParams` 及校验 | 保留 |
-| `crates/protocol/src/error.rs` | 结构化错误码 | 扩展（见 §8） |
-| `crates/protocol/src/index.rs` | 仓库索引 | 保留 |
-| `crates/router/src/http.rs` | 文件服务（Range）+ OpenAI 兼容占位 | 文件服务保留；推理接口接入会话 |
-| `crates/router/src/pairing.rs` | router 身份、token、Hello 校验 | 拆分为配对密钥 + 设备 token |
-| `crates/router/src/registry.rs` | `devices.json` 设备注册表 | 保留，token 按设备 |
-| `crates/router/src/repo.rs` | 模型仓库 | 保留 |
-| `crates/router/src/scheduler.rs` | worker 池、会话亲和、健康度 | 保留，`WorkerInfo` 由 `DeviceStatus` 填充 |
-| `crates/worker-core/src/store.rs` | 手机模型存储、配额、LRU | 保留 |
-| `crates/worker-core/src/lifecycle.rs` | 加载生命周期状态机 | 保留，由 Runner 使用 |
+| `core/crates/protocol/src/manifest.rs` | manifest 校验、id/sha256 规则 | 保留 |
+| `core/crates/protocol/src/pairing.rs` | 二维码载荷、指纹格式 | 保留字段，语义调整为 pairing secret |
+| `core/crates/protocol/src/state.rs` | `DiskState` / `RuntimeState` / `SyncPhase` / `SwitchPhase` / `BusyPolicy` / `Backend` | 保留，补齐会话状态 |
+| `core/crates/protocol/src/config.rs` | `LoadConfig` / `SamplingParams` 及校验 | 保留 |
+| `core/crates/protocol/src/error.rs` | 结构化错误码 | 扩展（见 §8） |
+| `core/crates/protocol/src/index.rs` | 仓库索引 | 保留 |
+| `core/crates/router/src/http.rs` | 文件服务（Range）+ OpenAI 兼容占位 | 文件服务保留；推理接口接入会话 |
+| `core/crates/router/src/pairing.rs` | router 身份、token、Hello 校验 | 拆分为配对密钥 + 设备 token |
+| `core/crates/router/src/registry.rs` | `devices.json` 设备注册表 | 保留，token 按设备 |
+| `core/crates/router/src/repo.rs` | 模型仓库 | 保留 |
+| `core/crates/router/src/scheduler.rs` | worker 池、会话亲和、健康度 | 保留，`WorkerInfo` 由 `DeviceStatus` 填充 |
+| `core/crates/worker-core/src/store.rs` | 手机模型存储、配额、LRU | 保留 |
+| `core/crates/worker-core/src/lifecycle.rs` | 加载生命周期状态机 | 保留，由 Runner 使用 |
 
 ### 1.2 主要缺口
 
@@ -470,7 +470,7 @@ pub trait Engine: Send {
 ### 11.3 模块划分
 
 ```
-crates/worker-core/src/
+core/crates/worker-core/src/
 ├── lib.rs
 ├── session.rs     # gRPC 客户端循环、握手、心跳、帧分发
 ├── runner.rs      # Runner actor：队列、生命周期、切换、KV 元数据
@@ -552,7 +552,7 @@ struct PendingRequest {
 ### 12.4 模块划分
 
 ```
-crates/router/src/
+core/crates/router/src/
 ├── main.rs
 ├── config.rs        # （已有）
 ├── http.rs          # （已有）axum 路由组装
@@ -611,20 +611,19 @@ crates/router/src/
 
 ```
 Bicycle/
-├── apps/
-│   ├── desktop/           # 前端（后续）
-│   └── android/           # 前台服务、AIDL、:llm 进程（后续）
-├── crates/
-│   ├── protocol/          # proto + 共享类型 + 状态机（已有）
-│   ├── router/            # PC 控制面（已有，新增 worker_link、session）
-│   ├── worker-core/       # 平台无关 worker 逻辑（已有，新增 session/runner/engine/sync）
-│   └── llama-sys/         # llama.cpp FFI（后续）
+├── desktop/               # 前端
+├── android/               # 前台服务、AIDL、:llm 进程
+├── core/crates/
+│   ├── protocol/          # proto + 共享类型 + 状态机
+│   ├── router/            # PC 控制面（worker_link、session）
+│   ├── worker-core/       # 平台无关 worker 逻辑（session/runner/engine/sync）
+│   └── llama-sys/         # llama.cpp FFI
 ├── docs/
 │   ├── model-lifecycle.md # 模型管理与运行策略
 │   ├── roadmap.md         # 路线图、容量估算与已决设计
 │   └── worker-protocol.md # 本文档
 ├── ARCHITECTURE.md        # 当前系统架构总览
-└── Cargo.toml
+└── core/Cargo.toml
 ```
 
 ---
@@ -700,7 +699,7 @@ Bicycle/
 
 ## 附录 A：修订后的 `worker.proto`（会话模型）
 
-> 落地时替换 `crates/protocol/proto/bicycle/v1/worker.proto`。
+> 落地时替换 `core/crates/protocol/proto/bicycle/v1/worker.proto`。
 
 ```proto
 syntax = "proto3";

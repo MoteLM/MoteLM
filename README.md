@@ -120,6 +120,7 @@ Bicycle 是一个局域网内自托管的推理系统：
 
 ```powershell
 # 编译并启动 router（首次运行会在 ~/.bicycle 生成默认配置）
+cd core
 cargo run -p bicycle-router
 ```
 
@@ -129,9 +130,9 @@ cargo run -p bicycle-router
 - 配置目录：`%USERPROFILE%\.bicycle`（Windows）或 `~/.bicycle`，可用 `BICYCLE_HOME` 覆盖
 - 配对身份与令牌：`~/.bicycle/pairing.json`
 - 可选独立服务：
-  - `cargo run -p bicycle-agent`（读取 `~/.bicycle/agent.toml`，独立 token `agent-token.json`）
-  - `cargo run -p bicycle-kb --features service --bin bicycle-kb-service`（读取 `~/.bicycle/kb.toml`，独立 token `kb-token.json`）
-  - `cargo run -p bicycle-local-worker`（读取 `~/.bicycle/local-worker.toml`，默认仅嵌入模型；`--all-models` 作为完整本机 Worker）
+  - `cd desktop && cargo run -p bicycle-agent`（读取 `~/.bicycle/agent.toml`，独立 token `agent-token.json`）
+  - `cd desktop && cargo run -p bicycle-kb --features service --bin bicycle-kb-service`（读取 `~/.bicycle/kb.toml`，独立 token `kb-token.json`）
+  - `cd core && cargo run -p bicycle-local-worker`（读取 `~/.bicycle/local-worker.toml`，默认仅嵌入模型；`--all-models` 作为完整本机 Worker）
 
 ### 无界面部署（仅路由端）
 
@@ -161,19 +162,19 @@ curl http://127.0.0.1:8443/control/pairing \
 ```
 
 - 手机也可以不扫码：手动填写路由端地址与 `pairing.json` 中的配对令牌即可
-- 开机自启：Windows 可用任务计划程序或 NSSM 注册为服务；Linux/macOS 从源码 `cargo build -p bicycle-router --release` 后用 systemd/launchd
+- 开机自启：Windows 可用任务计划程序或 NSSM 注册为服务；Linux/macOS 从源码 `cd core && cargo build -p bicycle-router --release` 后用 systemd/launchd
 
 ### 2. 运行 PC 控制台
 
 依赖与脚本以 `pnpm` 为准（`pnpm-lock.yaml` 与 `tauri.conf.json`），不要混用 `npm`。
 
 ```powershell
-cd apps/desktop
+cd desktop
 pnpm install
 pnpm tauri dev        # Tauri 窗口 + Vite HMR，自动拉起 Router / Agent / KB 服务与 Local Worker
 ```
 
-Tauri 启动器会在同一进程内启动 Router、Agent 与 KB 服务，并 spawn 独立 `bicycle-local-worker` 子进程（需提前 `cargo build --workspace` 或准备好二进制）。只调前端时用 `pnpm dev` 打开 `http://localhost:1420`，并在浏览器 localStorage 中设置：
+Tauri 启动器会在同一进程内启动 Router、Agent 与 KB 服务，并 spawn 独立 `bicycle-local-worker` 子进程（需提前在 `core/` 与 `desktop/` 分别 `cargo build --workspace`，或准备好二进制）。启动器优先在桌面可执行文件同目录查找该 Worker；仅 debug 开发构建会在确认当前目录属于本仓库后，回退到 `core/target/{debug,release}/`。只调前端时用 `pnpm dev` 打开 `http://localhost:1420`，并在浏览器 localStorage 中设置：
 
 - `bicycle.endpoint`：Router 地址，默认 `http://127.0.0.1:8443`
 - `bicycle.token`：`pairing.json` 里的 `token`
@@ -184,14 +185,14 @@ Tauri 启动器会在同一进程内启动 Router、Agent 与 KB 服务，并 sp
 
 ```powershell
 # 只编译 Kotlin/Compose（不构建 Rust .so，UI 迭代最快）
-gradlew.bat -p apps/android :app:assembleDebug -PskipRust=true
+gradlew.bat -p android :app:assembleDebug -PskipRust=true
 
 # 完整 APK（默认 arm64-v8a）
-gradlew.bat -p apps/android :app:assembleDebug
+gradlew.bat -p android :app:assembleDebug
 
 # 指定 ABI 或启用 Vulkan 后端
-gradlew.bat -p apps/android :app:assembleDebug -PrustAbis=x86_64
-gradlew.bat -p apps/android :app:assembleDebug -Pvulkan=true
+gradlew.bat -p android :app:assembleDebug -PrustAbis=x86_64
+gradlew.bat -p android :app:assembleDebug -Pvulkan=true
 ```
 
 ### 4. 配对手机
@@ -205,7 +206,7 @@ gradlew.bat -p apps/android :app:assembleDebug -Pvulkan=true
 
 ## 配置
 
-配置文件：`~/.bicycle/config.toml`（不存在时自动生成默认值）。完整字段见 [crates/router/src/config.rs](crates/router/src/config.rs)，常用示例：
+配置文件：`~/.bicycle/config.toml`（不存在时自动生成默认值）。完整字段见 [core/crates/router/src/config.rs](core/crates/router/src/config.rs)，常用示例：
 
 ```toml
 bind = "0.0.0.0"          # 监听所有网卡，手机才能连进来
@@ -264,10 +265,10 @@ max_files = 7
 
 其他服务配置：
 
-- Local Worker：`~/.bicycle/local-worker.toml`，见 [examples/local-worker.toml](examples/local-worker.toml)
-- Agent：`~/.bicycle/agent.toml`，见 [examples/agent.toml](examples/agent.toml)
-- KB 服务：`~/.bicycle/kb.toml`，见 [examples/kb.toml](examples/kb.toml)
-- Router 完整示例：[examples/config.toml](examples/config.toml)
+- Local Worker：`~/.bicycle/local-worker.toml`，见 [core/examples/local-worker.toml](core/examples/local-worker.toml)
+- Agent：`~/.bicycle/agent.toml`，见 [desktop/examples/agent.toml](desktop/examples/agent.toml)
+- KB 服务：`~/.bicycle/kb.toml`，见 [desktop/examples/kb.toml](desktop/examples/kb.toml)
+- Router 完整示例：[core/examples/config.toml](core/examples/config.toml)
 
 ## 使用示例
 
@@ -330,7 +331,7 @@ for chunk in stream:
         print(chunk.choices[0].delta.content, end="", flush=True)
 ```
 
-可运行版本见 [examples/openai_chat.py](examples/openai_chat.py)。
+可运行版本见 [core/examples/openai_chat.py](core/examples/openai_chat.py)。
 
 ### Python（Anthropic SDK）
 
@@ -396,30 +397,33 @@ KB 服务的入库流程与接口细节见 [docs/kb-assistant.md](docs/kb-assist
 
 ```
 bicycle/
-├── apps/
-│   ├── desktop/           # Tauri v2 极薄外壳（src-tauri）+ React 19 前端（src/）
-│   └── android/           # Gradle 工程：Compose UI、前台服务、通知、权限、NSD、AIDL
-├── crates/
-│   ├── protocol/          # gRPC protobuf、OpenAI/Anthropic 线格式、共享工具/GBNF/预算、TLS 与配对协议
-│   ├── llm/               # 独立 LLM/agent core（lib）+ bicycle-llm（bin，CLI/TUI），仅依赖 protocol
-│   ├── kb/                # 知识库 core + 可选 service feature（bicycle-kb-service、/control/kb/*、/v1/kb/query）
-│   ├── agent/             # PC 客户端 Agent 服务（bicycle-agent lib + bin、agent.db、工作区与工具循环）
-│   ├── local-worker/      # PC 本机 Worker 独立进程（bicycle-local-worker），复用 worker-core + worker-llama
-│   ├── router/            # PC 路由端（bicycle-router）：领域服务 + 薄 HTTP 适配层
-│   │   └── src/
-│   │       ├── state.rs   # 共享 AppState（HTTP 组合根注入，提供各领域 Context）
-│   │       ├── server.rs  # 组合根：装配各服务并启动监听
-│   │       ├── control/   # 控制面领域：access/（配对、API Key）、models/（仓库、下载）、nodes/（发现、注册、worker_link、调度）
-│   │       ├── inference/ # 推理领域：路由/放置与流式 pump（chat.rs）、embeddings.rs、SLM 路由、GBNF、tools.rs、upstream/
-│   │       ├── conversations/ # 仅 /v1 会话领域：store.rs（sessions.db）+ service.rs（单飞锁）
-│   │       └── api/       # 薄传输适配层：v1/、control/、public.rs + auth.rs / errors.rs / sse.rs
-│   ├── worker-core/       # 手机端 Rust：同步、存储、状态机、队列、KV、Engine 抽象
-│   ├── worker-llama/      # LlamaEngine：llama.cpp 的 Engine 实现与聊天模板渲染
-│   ├── worker-android/    # Android JNI 桥
-│   └── llama-sys/         # llama.cpp / GGUF 原始 FFI 绑定（CMake + bindgen）
+├── core/                  # 独立 Cargo workspace：协议、Router、Worker、llama.cpp FFI
+│   ├── crates/
+│       ├── protocol/      # gRPC protobuf、OpenAI/Anthropic 线格式、共享工具/GBNF/预算、TLS 与配对协议
+│       ├── local-worker/  # PC 本机 Worker 独立进程（bicycle-local-worker），复用 worker-core + worker-llama
+│       ├── router/        # PC 路由端（bicycle-router）：领域服务 + 薄 HTTP 适配层
+│       │   └── src/
+│       │       ├── state.rs   # 共享 AppState（HTTP 组合根注入，提供各领域 Context）
+│       │       ├── server.rs  # 组合根：装配各服务并启动监听
+│       │       ├── control/   # 控制面领域：access/（配对、API Key）、models/（仓库、下载）、nodes/（发现、注册、worker_link、调度）
+│       │       ├── inference/ # 推理领域：路由/放置与流式 pump（chat.rs）、embeddings.rs、SLM 路由、GBNF、tools.rs、upstream/
+│       │       ├── conversations/ # 仅 /v1 会话领域：store.rs（sessions.db）+ service.rs（单飞锁）
+│       │       └── api/       # 薄传输适配层：v1/、control/、public.rs + auth.rs / errors.rs / sse.rs
+│       ├── worker-core/   # 手机端 Rust：同步、存储、状态机、队列、KV、Engine 抽象
+│       ├── worker-llama/  # LlamaEngine：llama.cpp 的 Engine 实现与聊天模板渲染
+│       ├── worker-android/# Android JNI 桥
+│       └── llama-sys/     # llama.cpp / GGUF 原始 FFI 绑定（CMake + bindgen）
+│   └── examples/          # Router / Local Worker 配置与 OpenAI 兼容 /v1 调用示例
+├── desktop/               # Tauri v2 极薄外壳（src-tauri）+ React 19 前端（src/）+ 上层产品 crate
+│   ├── crates/
+│   │   ├── llm/           # 独立 LLM/agent core（lib）+ bicycle-llm（bin，CLI/TUI），仅依赖 protocol
+│   │   ├── kb/            # 知识库 core + 可选 service feature（bicycle-kb-service、/control/kb/*、/v1/kb/query）
+│   │   └── agent/         # PC 客户端 Agent 服务（bicycle-agent lib + bin、agent.db、工作区与工具循环）
+│   ├── evals/kb/          # 知识库助手回归评测语料与数据集
+│   └── examples/          # Agent / KB 配置与调用示例
+├── android/               # Gradle 工程：Compose UI、前台服务、通知、权限、NSD、AIDL
 ├── docs/                  # 架构、协议、API、Agent/KB、Android App 等文档
-├── examples/              # Router/Agent/KB/Local Worker 配置与 Python 调用示例
-└── third_party/llama.cpp   # 固定的 llama.cpp v1.2.0（未提交，见 docs/llama-cpp.md）
+└── third_party/llama.cpp  # 固定的 llama.cpp v1.2.0（未提交，见 docs/llama-cpp.md）
 ```
 
 ## 文档
@@ -447,7 +451,7 @@ bicycle/
 - **`/v1` 返回 401**：已在控制台创建过 API key，请求需带 `Authorization: Bearer <key>`。即使删光 key 也不会回到开放模式（`api_keys.json` 的 `require_auth`）。
 - **`/v1/models` 为空**：默认只列出在线设备已加载的模型（已下载到磁盘但未加载的模型不列出）。先在手机端加载模型，或用 `?all=true` 查看整个仓库。
 - **PC 控制台提示 Agent / KB 服务不可用**：桌面启动器会随 Router 一起拉起 Agent 与 KB 服务并注入 runtime-only API key；确认 `~/.bicycle/agent.toml`、`~/.bicycle/kb.toml` 配置无误，或单独运行对应二进制排查日志。Agent / KB 各自使用独立 token（`agent-token.json` / `kb-token.json`），不能复用 Router 配对令牌。
-- **本地嵌入或 PC 本机推理不可用**：确认存在 `bicycle-local-worker` 可执行文件（Tauri 启动器从同目录 spawn），检查 `~/.bicycle/local-worker.toml` 与回环 gRPC 端口；默认仅上报嵌入模型，需要聊天模型时设置 `embedding_only = false` 或传 `--all-models`。
+- **本地嵌入或 PC 本机推理不可用**：确认存在 `bicycle-local-worker` 可执行文件（Tauri 启动器优先从同目录 spawn；debug 开发构建还会在本仓库内查找 `core/target/{debug,release}/`），检查 `~/.bicycle/local-worker.toml` 与回环 gRPC 端口；默认仅上报嵌入模型，需要聊天模型时设置 `embedding_only = false` 或传 `--all-models`。
 - **修改端口后手机连不上**：重新配对或让手机端自动发现新地址；二维码里携带了地址与令牌。
 
 ## 许可
