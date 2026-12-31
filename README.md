@@ -174,7 +174,7 @@ pnpm install
 pnpm tauri dev        # Tauri 窗口 + Vite HMR，自动拉起 Router / Agent / KB 服务与 Local Worker
 ```
 
-Tauri 启动器会在同一进程内启动 Router、Agent 与 KB 服务，并 spawn 独立 `bicycle-local-worker` 子进程（需提前在 `core/` 与 `desktop/` 分别 `cargo build --workspace`，或准备好二进制）。只调前端时用 `pnpm dev` 打开 `http://localhost:1420`，并在浏览器 localStorage 中设置：
+Tauri 启动器会在同一进程内启动 Router、Agent 与 KB 服务，并 spawn 独立 `bicycle-local-worker` 子进程（需提前在 `core/` 与 `desktop/` 分别 `cargo build --workspace`，或准备好二进制）。开发构建会在桌面可执行文件同目录查找该 Worker；若未找到，则回退到仓库内的 `core/target/{debug,release}/`。只调前端时用 `pnpm dev` 打开 `http://localhost:1420`，并在浏览器 localStorage 中设置：
 
 - `bicycle.endpoint`：Router 地址，默认 `http://127.0.0.1:8443`
 - `bicycle.token`：`pairing.json` 里的 `token`
@@ -449,7 +449,7 @@ bicycle/
 - **`/v1` 返回 401**：已在控制台创建过 API key，请求需带 `Authorization: Bearer <key>`。即使删光 key 也不会回到开放模式（`api_keys.json` 的 `require_auth`）。
 - **`/v1/models` 为空**：默认只列出在线设备已加载的模型（已下载到磁盘但未加载的模型不列出）。先在手机端加载模型，或用 `?all=true` 查看整个仓库。
 - **PC 控制台提示 Agent / KB 服务不可用**：桌面启动器会随 Router 一起拉起 Agent 与 KB 服务并注入 runtime-only API key；确认 `~/.bicycle/agent.toml`、`~/.bicycle/kb.toml` 配置无误，或单独运行对应二进制排查日志。Agent / KB 各自使用独立 token（`agent-token.json` / `kb-token.json`），不能复用 Router 配对令牌。
-- **本地嵌入或 PC 本机推理不可用**：确认存在 `bicycle-local-worker` 可执行文件（Tauri 启动器从同目录 spawn），检查 `~/.bicycle/local-worker.toml` 与回环 gRPC 端口；默认仅上报嵌入模型，需要聊天模型时设置 `embedding_only = false` 或传 `--all-models`。
+- **本地嵌入或 PC 本机推理不可用**：确认存在 `bicycle-local-worker` 可执行文件（Tauri 启动器优先从同目录 spawn，开发构建还会查找 `core/target/{debug,release}/`），检查 `~/.bicycle/local-worker.toml` 与回环 gRPC 端口；默认仅上报嵌入模型，需要聊天模型时设置 `embedding_only = false` 或传 `--all-models`。
 - **修改端口后手机连不上**：重新配对或让手机端自动发现新地址；二维码里携带了地址与令牌。
 
 ## 许可

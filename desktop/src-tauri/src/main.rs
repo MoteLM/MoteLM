@@ -204,24 +204,55 @@ fn local_worker_launcher(
     })
 }
 
+fn local_worker_exe_name() -> &'static str {
+    if cfg!(windows) {
+        "bicycle-local-worker.exe"
+    } else {
+        "bicycle-local-worker"
+    }
+}
+
+/// Locate `bicycle-local-worker` beside the desktop executable, or in the
+/// sibling `core/target/{debug,release}` directory used by the split workspaces.
+fn find_local_worker_exe() -> Option<PathBuf> {
+    let exe_name = local_worker_exe_name();
+    let current = std::env::current_exe().ok()?;
+    if let Some(dir) = current.parent() {
+        let beside = dir.join(exe_name);
+        if beside.is_file() {
+            return Some(beside);
+        }
+    }
+
+    let profiles: &[&str] = if cfg!(debug_assertions) {
+        &["debug", "release"]
+    } else {
+        &["release", "debug"]
+    };
+    for ancestor in current.ancestors() {
+        for profile in profiles {
+            let candidate = ancestor
+                .join("core")
+                .join("target")
+                .join(profile)
+                .join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 fn spawn_local_worker(
     data_dir: &Path,
     worker_addr: std::net::SocketAddr,
     launcher: &LocalWorkerLauncher,
 ) -> Option<Child> {
-    let exe_name = if cfg!(windows) {
-        "bicycle-local-worker.exe"
-    } else {
-        "bicycle-local-worker"
-    };
-    let exe = std::env::current_exe().ok()?.parent()?.join(exe_name);
-    if !exe.exists() {
-        tracing::warn!(
-            path = %exe.display(),
-            "bicycle-local-worker binary not found; PC local inference disabled"
-        );
+    let Some(exe) = find_local_worker_exe() else {
+        tracing::warn!("bicycle-local-worker binary not found; PC local inference disabled");
         return None;
-    }
+    };
     let mut command = Command::new(&exe);
     command
         .arg("--data-dir")
