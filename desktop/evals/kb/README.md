@@ -6,7 +6,7 @@
 ## 目录
 
 ```
-evals/kb/
+desktop/evals/kb/
 ├── dataset.json          # 语料清单 + QA/拒答/工具选择用例
 └── corpus/*.md           # 虚构公司的制度文档（入库语料）
 ```
@@ -45,13 +45,13 @@ evals/kb/
 
 ```sh
 # CI / 本机冒烟：loopback worker 夹具 + MockEngine（只对召回率设门槛）
-cargo test -p bicycle-router --test kb_eval -- --gate
+cd core && cargo test -p bicycle-router --test kb_eval -- --gate
 
 # 同一评测集走 [routing] 策略（"model": "auto"），与直出结果对比
-cargo test -p bicycle-router --test kb_eval -- --route --gate
+cd core && cargo test -p bicycle-router --test kb_eval -- --route --gate
 
 # 真实模型基线：对已启动的路由端跑（需要 /control 配对令牌与模型）
-cargo test -p bicycle-router --test kb_eval -- \
+cd core && cargo test -p bicycle-router --test kb_eval -- \
   --base-url http://127.0.0.1:8443 \
   --control-token "$BICYCLE_PAIRING_TOKEN" \
   --api-key "$BICYCLE_API_KEY" \
@@ -62,7 +62,7 @@ cargo test -p bicycle-router --test kb_eval -- \
 
 报告写到 `target/kb-eval/report-<mode>[-routed][-<label>].json` 与同名 `.md` 文件；
 `--out <path>` 可指定位置，`--keep` 保留评测用的知识库集合。
-`--route` 的报告会记录每个用例实际执行的模型（`models_used`、逐用例 `model`）与 prompt/completion token 总数，作为质量、延迟和成本的对比输入；真实路由端需要先配置 `[routing]`（`examples/config.toml` 有示例），Mock 模式下所有意图都落到 mock 模型。
+`--route` 的报告会记录每个用例实际执行的模型（`models_used`、逐用例 `model`）与 prompt/completion token 总数，作为质量、延迟和成本的对比输入；真实路由端需要先配置 `[routing]`（`core/examples/config.toml` 有示例），Mock 模式下所有意图都落到 mock 模型。
 
 常用参数：`--top-k N`、`--min-recall 0.8`、`--min-citation 0.8`、
 `--min-tool 0.8`、`--min-refusal 0.8`、`--min-answer 0.8`。

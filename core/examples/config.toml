@@ -35,9 +35,9 @@ switch_busy_policy = "drain"  # 切换模型时处理进行中的请求：drain 
 # approval = "ask"
 # approval_timeout_secs = 120   # 手机等待确认的最长时间（ask 时）
 
-# PC Local Worker 独立进程配置见 examples/local-worker.toml（~/.bicycle/local-worker.toml）。
-# 知识库服务配置见 examples/kb.toml（~/.bicycle/kb.toml）。
-# 桌面 Agent 配置与级联模型见 examples/agent.toml（~/.bicycle/agent.toml）。
+# PC Local Worker 独立进程配置见 core/examples/local-worker.toml（~/.bicycle/local-worker.toml）。
+# 知识库服务配置见 desktop/examples/kb.toml（~/.bicycle/kb.toml）。
+# 桌面 Agent 配置与级联模型见 desktop/examples/agent.toml（~/.bicycle/agent.toml）。
 
 [api]
 # key = "sk-..."         # 旧式单一 key，仍兼容；新 key 建议在控制台「API 密钥」页创建
@@ -77,7 +77,7 @@ max_files = 7            # 保留最近 7 个文件，0 表示全部保留
 # model = "qwen2.5-7b-instruct-q4_k_m"
 # device = "phone-1"     # 可选：优先节点；不能服务或不健康时自动回退
 
-# SLM 级联配置（slm_model / escalation_model）属于 Agent 编排能力，见 examples/agent.toml。
+# SLM 级联配置（slm_model / escalation_model）属于 Agent 编排能力，见 desktop/examples/agent.toml。
 
 # 外部上游 provider 转接：本地 worker 不提供的模型（或 prefer = true 的同名模型）
 # 可转发到 OpenAI 兼容或 Anthropic 兼容服务；支持跨协议转换与本地无节点时自动回退。

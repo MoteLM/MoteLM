@@ -133,7 +133,7 @@ local_embedding = true
 - 检索为按集合的暴力扫描；已融合 BM25（向量 0.7 / 关键词 0.3）并对原文短语命中加分，但还没有 cross-encoder rerank，几万块以上建议换 `sqlite-vec`；
 - 工具调用已在 `/v1/chat/completions` 落地（Phase 0），KB 问答面接入工具是下一步；
 - `/v1` 与 `/control` 按设计是明文 HTTP，生产部署需反向代理加 TLS；
-- 桌面端已有知识库页面（集合管理、文档入库 / 删除、检索预览、文件选择），带引用的问答在聊天页；命令行示例仍是 `examples/kb_assistant.py`。
+- 桌面端已有知识库页面（集合管理、文档入库 / 删除、检索预览、文件选择），带引用的问答在聊天页；命令行示例仍是 `desktop/examples/kb_assistant.py`。
 
 ## 7. 工具调用与 Agent 循环
 
@@ -160,13 +160,13 @@ local_embedding = true
 请求带 `"model": "auto"` 时，路由端先让 `[routing] classifier_model` 做一次短分类（GBNF 约束到 6 个意图标签（`small_talk` / `question` / `tool_use` / `long_context` / `code` / `other`）之一，默认最多 8 token），分类模型不可达时退化为关键词启发式；意图再按 `[[routing.rules]]` 映射到执行模型，节点选择仍交给 `scheduler`（模型匹配 → 健康度 → 会话亲和 → 负载）。
 
 - 支持面：`/v1/chat/completions` 与 `/v1/kb/query`；具体模型 id 原样透传，不受影响；
-- 配置：`[routing] enabled / classifier_model / default_model / rules`，规则可带 `device` 指定优先节点（不可用时自动回退到正常调度），见 `examples/config.toml`；
+- 配置：`[routing] enabled / classifier_model / default_model / rules`，规则可带 `device` 指定优先节点（不可用时自动回退到正常调度），见 `core/examples/config.toml`；
 - 对比：`kb_eval --route` 用同一评测集跑路由版本，报告记录每个用例实际使用的模型与 token 数，可直接和不带 `--route` 的直出结果比较质量 / 延迟 / 成本；
 - 尚未做：按数据并行度动态重排节点。
 
-## 8. 评测集（`evals/kb`）
+## 8. 评测集（`desktop/evals/kb`）
 
-金标准集 `evals/kb/dataset.json` 配一份虚构公司的制度语料，用来回答"换模型或换检索策略后到底变好了没有"：
+金标准集 `desktop/evals/kb/dataset.json` 配一份虚构公司的制度语料，用来回答"换模型或换检索策略后到底变好了没有"：
 
 - 用例：14 个可回答问答（带金标准文档 + 原文片段）、4 个语料无法回答的拒答、6 个工具选择（含"不该调用工具"）、2 个真正执行工具并校验最终答案的用例（含一次预期的工具失败）；
 - 指标：recall@1 / recall@k、答案要点、引用文档正确率、引用精确率、拒答正确率、工具选择 / 参数 / 执行正确率、工具结果与最终答案要点，以及请求延迟、SSE 首 token 时间（TTFT）与 tok/s；
@@ -181,7 +181,7 @@ cd core && cargo test -p bicycle-router --test kb_eval -- \
   --label baseline --gate
 ```
 
-用例格式与扩充方法见 `evals/kb/README.md`。Mock 模式下 `answer_terms` / 引用 / 工具指标必然很低（固定回复），它只用于验证评测管线与召回基线；质量数字以真实模型运行结果为准。
+用例格式与扩充方法见 `desktop/evals/kb/README.md`。Mock 模式下 `answer_terms` / 引用 / 工具指标必然很低（固定回复），它只用于验证评测管线与召回基线；质量数字以真实模型运行结果为准。
 
 ## 9. 商业化注意事项
 
@@ -201,5 +201,5 @@ cd core && cargo test -p bicycle-router --test kb_eval -- \
 | M1（已完成） | 集合/文档管理、切块、嵌入、检索、带引用回答 | KB 服务 API 测试 全链路通过 |
 | M2 | 桌面 UI：集合管理、文档上传、检索预览、问答引用展开 | 不写命令行跑通入库 → 问答 |
 | M3 | 工具调用：`read_file` / `write_file` / `query_tickets` + 审计 | 路由端 `read_file` / `kb_search` 与审计已落地；`query_tickets` 与 UI 待做 |
-| M4 | 评测与调优：评测集、混合检索、rerank | 评测集与运行器已落地（`evals/kb`）；混合检索 + 短语重排已实现，真实模型基线与 cross-encoder rerank 待做 |
+| M4 | 评测与调优：评测集、混合检索、rerank | 评测集与运行器已落地（`desktop/evals/kb`）；混合检索 + 短语重排已实现，真实模型基线与 cross-encoder rerank 待做 |
 | M5 | 商业封装：TLS、权限、安装器、许可证检查 | 可在客户内网交付 |

@@ -274,7 +274,7 @@ data: {"model_id":"mock-model","phase":"done","received_bytes":128000,"total_byt
 
 - 路由端先用 `[routing] classifier_model` 做一次短分类（GBNF 约束到 `small_talk` / `question` / `tool_use` / `long_context` / `code` / `other` 之一，默认最多 8 token）；分类模型不可达或输出不合法时退回关键词启发式；
 - 意图按 `[[routing.rules]]`（`intent` → `model`，可选 `device`）选择执行模型与优先节点；未命中规则时用 `default_model`；`device` 只是偏好，该节点不能服务或不健康时回退到正常调度；若规则指向外部上游模型，`/v1/chat/completions`、`/v1/messages`、`/v1/responses` 会按上游目标转发；
-- 响应里的 `model` 是真正执行的模型；配置示例见 `examples/config.toml` 的 `[routing]`；
+- 响应里的 `model` 是真正执行的模型；配置示例见 `core/examples/config.toml` 的 `[routing]`；
 - `enabled = false` 时 `"auto"` 返回 400 `routing_failed`；具体模型 id 不受影响，原样透传。
 
 ### 2.9 外部上游 provider 路由与转接（`[[upstreams]]`）

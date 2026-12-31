@@ -265,10 +265,10 @@ max_files = 7
 
 其他服务配置：
 
-- Local Worker：`~/.bicycle/local-worker.toml`，见 [examples/local-worker.toml](examples/local-worker.toml)
-- Agent：`~/.bicycle/agent.toml`，见 [examples/agent.toml](examples/agent.toml)
-- KB 服务：`~/.bicycle/kb.toml`，见 [examples/kb.toml](examples/kb.toml)
-- Router 完整示例：[examples/config.toml](examples/config.toml)
+- Local Worker：`~/.bicycle/local-worker.toml`，见 [core/examples/local-worker.toml](core/examples/local-worker.toml)
+- Agent：`~/.bicycle/agent.toml`，见 [desktop/examples/agent.toml](desktop/examples/agent.toml)
+- KB 服务：`~/.bicycle/kb.toml`，见 [desktop/examples/kb.toml](desktop/examples/kb.toml)
+- Router 完整示例：[core/examples/config.toml](core/examples/config.toml)
 
 ## 使用示例
 
@@ -331,7 +331,7 @@ for chunk in stream:
         print(chunk.choices[0].delta.content, end="", flush=True)
 ```
 
-可运行版本见 [examples/openai_chat.py](examples/openai_chat.py)。
+可运行版本见 [core/examples/openai_chat.py](core/examples/openai_chat.py)。
 
 ### Python（Anthropic SDK）
 
@@ -398,7 +398,7 @@ KB 服务的入库流程与接口细节见 [docs/kb-assistant.md](docs/kb-assist
 ```
 bicycle/
 ├── core/                  # 独立 Cargo workspace：协议、Router、Worker、llama.cpp FFI
-│   └── crates/
+│   ├── crates/
 │       ├── protocol/      # gRPC protobuf、OpenAI/Anthropic 线格式、共享工具/GBNF/预算、TLS 与配对协议
 │       ├── local-worker/  # PC 本机 Worker 独立进程（bicycle-local-worker），复用 worker-core + worker-llama
 │       ├── router/        # PC 路由端（bicycle-router）：领域服务 + 薄 HTTP 适配层
@@ -413,14 +413,16 @@ bicycle/
 │       ├── worker-llama/  # LlamaEngine：llama.cpp 的 Engine 实现与聊天模板渲染
 │       ├── worker-android/# Android JNI 桥
 │       └── llama-sys/     # llama.cpp / GGUF 原始 FFI 绑定（CMake + bindgen）
+│   └── examples/          # Router / Local Worker 配置与 OpenAI 兼容 /v1 调用示例
 ├── desktop/               # Tauri v2 极薄外壳（src-tauri）+ React 19 前端（src/）+ 上层产品 crate
-│   └── crates/
-│       ├── llm/           # 独立 LLM/agent core（lib）+ bicycle-llm（bin，CLI/TUI），仅依赖 protocol
-│       ├── kb/            # 知识库 core + 可选 service feature（bicycle-kb-service、/control/kb/*、/v1/kb/query）
-│       └── agent/         # PC 客户端 Agent 服务（bicycle-agent lib + bin、agent.db、工作区与工具循环）
+│   ├── crates/
+│   │   ├── llm/           # 独立 LLM/agent core（lib）+ bicycle-llm（bin，CLI/TUI），仅依赖 protocol
+│   │   ├── kb/            # 知识库 core + 可选 service feature（bicycle-kb-service、/control/kb/*、/v1/kb/query）
+│   │   └── agent/         # PC 客户端 Agent 服务（bicycle-agent lib + bin、agent.db、工作区与工具循环）
+│   ├── evals/kb/          # 知识库助手回归评测语料与数据集
+│   └── examples/          # Agent / KB 配置与调用示例
 ├── android/               # Gradle 工程：Compose UI、前台服务、通知、权限、NSD、AIDL
 ├── docs/                  # 架构、协议、API、Agent/KB、Android App 等文档
-├── examples/              # Router/Agent/KB/Local Worker 配置与 Python 调用示例
 └── third_party/llama.cpp  # 固定的 llama.cpp v1.2.0（未提交，见 docs/llama-cpp.md）
 ```
 

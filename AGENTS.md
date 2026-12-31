@@ -19,9 +19,10 @@
   - `desktop/crates/kb/`：独立知识库核心（`bicycle-kb`：分块、SQLite `kb.db` 向量/BM25 混合检索、带引用 RAG 编排）；默认仅依赖 `core/crates/protocol`，可选 `service` feature 提供 PC 知识库 HTTP 服务（`bicycle-kb-service` bin、`/control/kb/*`、`/v1/kb/query` 与 Router `/v1` HTTP host）
   - `desktop/crates/agent/`：PC 客户端 Agent 服务（`bicycle-agent` lib + bin）：桌面会话/消息、Agent 档案、工作区沙箱、工具与上下文编排、独立 `agent.db` 与独立 Agent token；只通过 HTTP `/v1` 调用 Router，不依赖 Router 内部模块
 - **`android/`** — Gradle + Kotlin / Jetpack Compose Android Worker 应用（含独立 `:llm` 进程与 AIDL 接口）；通过相对路径编译 `core/` 中的 JNI 库
-- **`evals/`**：私有知识库评测语料与数据集（`evals/kb/`）
+- **`core/examples/`**：Router 与 Local Worker 配置模板，以及 OpenAI 兼容 `/v1` 调用示例
+- **`desktop/evals/`**：私有知识库评测语料与数据集（`desktop/evals/kb/`）
+- **`desktop/examples/`**：Agent / KB 配置模板与调用示例
 - **`docs/`**：开发环境、协议、HTTP API、会话、知识库、Agent、Android App 与 `llama.cpp` 等专题文档
-- **`examples/`**：配置模板与 Python 调用 / 端到端示例
 - **`branding/`**：品牌 SVG 与应用图标资源
 - **`third_party/llama.cpp/`**：未入库；缺失时由 `core/crates/llama-sys/build.rs` 自动 shallow clone 固定标签 `v1.2.0`（可用 `BICYCLE_LLAMA_CPP_DIR` 指定本地路径）
 

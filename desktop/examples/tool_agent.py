@@ -14,7 +14,7 @@ tool_calls，脚本执行工具、把结果回填，循环直到模型给出最�
     BICYCLE_AGENT_WORKSPACE  工具可访问的目录，默认当前目录
 
 运行:
-    python examples/tool_agent.py "看看 README.md 里项目是做什么的"
+    python desktop/examples/tool_agent.py "看看 README.md 里项目是做什么的"
 """
 
 import json

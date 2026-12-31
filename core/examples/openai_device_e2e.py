@@ -6,7 +6,7 @@ non-streaming chat, streaming chat and a follow-up turn in one session.
 Usage:
     set BICYCLE_BASE_URL=http://127.0.0.1:8443/v1   # default
     set BICYCLE_API_KEY=sk-bicycle-...
-    python examples/openai_device_e2e.py [model]
+    python core/examples/openai_device_e2e.py [model]
 
 Exits non-zero as soon as one check fails, so it can gate a release build.
 """

@@ -61,7 +61,9 @@ desktop/crates/llm     │           core/crates/llama-sys  core/crates/worker-c
 | `desktop/crates/agent` | Rust / `axum` / `bicycle-llm` / `sqlx` | PC 客户端 Agent 服务（`bicycle-agent` lib + bin，独立 token 仅监听回环）：桌面会话/消息（独立 `agent.db`，不导入旧 Router 数据）、Agent 档案、工作区沙箱、工具/上下文编排与 `/control/{sessions,agents,workspace}*` API；通过 HTTP `/v1/chat/completions` 调用 Router，携带 `x-request-id` 与 `x-bicycle-affinity` |
 | `desktop` | Tauri v2 + React 19 + TypeScript + Vite 7 + `pnpm` | PC 桌面控制台：`src-tauri` 为极薄外壳，启动时拉起 `bicycle-router`、`bicycle-agent`、`bicycle-kb-service` 并 spawn 独立 `bicycle-local-worker` 子进程，暴露 `router_access`、`agent_access`、`kb_access` 与 `pick_directory` IPC；`src/` 为管理前端，按服务拆分 Router / Agent / KB endpoint 与令牌（纯浏览器开发回退 `localStorage`） |
 | `android` | Kotlin + Jetpack Compose + Gradle | Android Worker 应用：Compose 界面、扫码配对、前台常驻服务（`WorkerService`）、系统 NSD 发现、仓库浏览与同步队列，以及通过 AIDL 隔离托管的 `:llm` 推理进程 |
-| `evals/` | Markdown / JSON | 私有知识库评测语料与评测集（`evals/kb/`） |
+| `desktop/evals/` | Markdown / JSON | 私有知识库评测语料与评测集（`desktop/evals/kb/`） |
+| `core/examples/` | TOML / Python | Router 与 Local Worker 配置，以及 OpenAI 兼容 `/v1` 调用示例 |
+| `desktop/examples/` | TOML / Python | Agent / KB 配置与调用示例 |
 
 ---
 

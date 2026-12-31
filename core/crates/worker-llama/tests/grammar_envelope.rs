@@ -53,7 +53,7 @@ fn phi4_mini_tool_envelope_grammar_does_not_crash_or_drift() {
         let messages = vec![
             ChatMessage {
                 role: "system".into(),
-                content: format!("【工作区规则（AGENTS.md）】\nworkspace root is evals/kb\n\n{}", protocol_prompt(&specs)),
+                content: format!("【工作区规则（AGENTS.md）】\nworkspace root is desktop/evals/kb\n\n{}", protocol_prompt(&specs)),
             },
             ChatMessage {
                 role: "user".into(),
@@ -108,7 +108,7 @@ fn phi4_mini_tool_envelope_grammar_does_not_crash_or_drift() {
         let messages = vec![
             ChatMessage {
                 role: "system".into(),
-                content: format!("【工作区规则（AGENTS.md）】\nworkspace root is evals/kb\n\n{}", protocol_prompt(&specs)),
+                content: format!("【工作区规则（AGENTS.md）】\nworkspace root is desktop/evals/kb\n\n{}", protocol_prompt(&specs)),
             },
             ChatMessage {
                 role: "user".into(),

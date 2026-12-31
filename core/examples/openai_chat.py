@@ -10,7 +10,7 @@
     BICYCLE_MODEL     指定模型；默认取 /v1/models 返回的第一个
 
 运行:
-    python examples/openai_chat.py "你好，介绍一下你自己"
+    python core/examples/openai_chat.py "你好，介绍一下你自己"
 """
 
 import os
