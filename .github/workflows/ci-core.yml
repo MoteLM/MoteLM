@@ -1,0 +1,135 @@
+name: Core CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-core-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  detect:
+    name: Detect core changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 判断是否需要运行 Core CI
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "非 pull_request 事件，运行 Core CI。"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "${base}" HEAD)"
+          echo "${changed}"
+          if printf '%s\n' "${changed}" | grep -qE '^(core/|\.github/workflows/ci-core\.yml$)'; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "检测到 core 相关变更，运行 Core CI。"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "未检测到 core 相关变更，跳过 Core CI。"
+          fi
+
+  rust:
+    name: Rust 检查与测试
+    needs: detect
+    if: needs.detect.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 安装系统构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            clang \
+            libclang-dev \
+            pkg-config \
+            libssl-dev
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存 Cargo 构建产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core -> target
+
+      - name: 缓存 llama.cpp 源码
+        uses: actions/cache@v6
+        with:
+          path: third_party/llama.cpp
+          key: llama-cpp-${{ hashFiles('core/crates/llama-sys/build.rs') }}
+
+      - name: 格式检查 (rustfmt)
+        continue-on-error: true
+        run: cargo fmt --all --check
+
+      - name: 静态分析 (clippy)
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets
+
+      - name: 编译检查 (cargo check)
+        run: cargo check --workspace
+
+      - name: 单元测试与集成测试 (cargo test)
+        run: cargo test --workspace
+
+  gate:
+    name: Core CI
+    needs: [detect, rust]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 汇总 Core CI 结果
+        shell: bash
+        run: |
+          set -euo pipefail
+          detect="${{ needs.detect.result }}"
+          rust="${{ needs.rust.result }}"
+          echo "detect=${detect} rust=${rust}"
+          if [ "${detect}" != "success" ]; then
+            echo "::error::路径检测失败。"
+            exit 1
+          fi
+          if [ "${rust}" = "success" ] || [ "${rust}" = "skipped" ]; then
+            echo "Core CI 通过（测试作业结果：${rust}）。"
+            exit 0
+          fi
+          echo "::error::Core CI 失败（测试作业结果：${rust}）。"
+          exit 1

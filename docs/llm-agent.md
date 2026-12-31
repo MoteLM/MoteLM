@@ -9,7 +9,7 @@
 
 | 层 | 名称 | 作用 |
 |---|---|---|
-| 仓库路径 | `crates/llm` | 独立开发、独立测试 |
+| 仓库路径 | `desktop/crates/llm` | 独立开发、独立测试 |
 | package | `bicycle-llm` | workspace 依赖名 |
 | library target | `bicycle_llm` | router 依赖的 **llm-core** 边界 |
 | binary target | `bicycle-llm` | 独立启动的 CLI / 后续服务入口 |
@@ -18,8 +18,8 @@
 如果以后需要严格的物理隔离，再拆成：
 
 ```text
-crates/llm-core/   # bicycle-llm-core：纯库，router 只依赖它
-crates/llm/        # bicycle-llm：bin + 运行时装配，依赖 llm-core
+desktop/crates/llm-core/   # bicycle-llm-core：纯库，router 只依赖它
+desktop/crates/llm/        # bicycle-llm：bin + 运行时装配，依赖 llm-core
 ```
 
 当前阶段不必拆两个 crate：`bicycle_llm` 这个 library target 就是 core 边界，
@@ -204,7 +204,7 @@ map 阶段不要求模型「一次答对」，只要求它做一个局部、可�
 ## 3. 代码结构
 
 ```text
-crates/llm/
+desktop/crates/llm/
 ├── Cargo.toml
 └── src/
     ├── lib.rs                 # 库入口 / 公开 API

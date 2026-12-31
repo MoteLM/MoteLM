@@ -14,7 +14,7 @@
 当前 `bicycle-router` 同时承担了「推理网关」和「PC 客户端 Agent 应用」两类职责：
 
 1. **编译期耦合**
-   - `crates/router/Cargo.toml` 默认开启 `builtin-agent`，直接依赖 `bicycle-llm`。
+   - `core/crates/router/Cargo.toml` 默认开启 `builtin-agent`，直接依赖 `bicycle-llm`。
    - 默认同时开启 `local-embeddings`，把 `worker-core` / `worker-llama` / `llama.cpp` 编入 Router。
    - Router 还依赖 `bicycle-kb`，承载知识库问答与本地嵌入编排。
    - 无头部署只能用 `--no-default-features` 裁剪，功能形态被 Cargo feature 分裂成两套。
@@ -27,7 +27,7 @@
    - `api/control/workspace.rs` 的文件浏览/工作区授权接口属于 Agent 工具沙箱的一部分。
 
 3. **启动与生命周期耦合**
-   - `apps/desktop/src-tauri/src/main.rs` 只启动 `bicycle_router::server::run(config)`。
+   - `desktop/src-tauri/src/main.rs` 只启动 `bicycle_router::server::run(config)`。
    - Agent 没有独立服务入口、端口、健康检查、访问令牌和启停生命周期，只是 Router 进程内的一个 feature。
 
 4. **数据耦合**
@@ -55,18 +55,18 @@
 
 | 耦合点 | 位置 | 目标归属 |
 |---|---|---|
-| `builtin-agent` feature / `bicycle-llm` 依赖 | `crates/router/Cargo.toml` | 删除，迁入 `bicycle-agent` |
-| `WorkerChatProvider` 直连调度器 | `crates/router/src/conversations/agent_provider.rs` | 删除，改用 HTTP Provider |
-| Agent turn 编排 / 工具循环 / ContextManager | `crates/router/src/conversations/service.rs` | 迁入 `bicycle-agent` |
-| Agent 档案 CRUD | `crates/router/src/api/control/agents.rs` | 迁入 `bicycle-agent` |
-| `/control/sessions*` 对话接口 | `crates/router/src/api/control/sessions.rs` | 迁入 `bicycle-agent` |
-| 工作区文件接口 | `crates/router/src/api/control/workspace.rs` | 迁入 `bicycle-agent` |
-| `AppState::conversation_context()` / `agents()` | `crates/router/src/state.rs` | 删除 |
-| Agent 错误映射 | `crates/router/src/api/errors.rs` | 迁入 `bicycle-agent` |
-| `AgentConfig` / SLM 级联配置 | `crates/router/src/config.rs` | 拆到 `bicycle-agent` 配置 |
-| `sessions.db` 中的 Agent 表 | `crates/router/migrations/app` | 新 `agent.db`，旧库只做兼容/迁移 |
-| PC 仅启动 Router | `apps/desktop/src-tauri/src/main.rs` | PC 启动器启动 Router + Agent |
-| KB / 本地嵌入 | `crates/router/src/api/{v1,control}/kb.rs`、`inference/{kb,embeddings}.rs`、`local_worker.rs` | 后续拆出为独立 PC 服务/可选 Worker |
+| `builtin-agent` feature / `bicycle-llm` 依赖 | `core/crates/router/Cargo.toml` | 删除，迁入 `bicycle-agent` |
+| `WorkerChatProvider` 直连调度器 | `core/crates/router/src/conversations/agent_provider.rs` | 删除，改用 HTTP Provider |
+| Agent turn 编排 / 工具循环 / ContextManager | `core/crates/router/src/conversations/service.rs` | 迁入 `bicycle-agent` |
+| Agent 档案 CRUD | `core/crates/router/src/api/control/agents.rs` | 迁入 `bicycle-agent` |
+| `/control/sessions*` 对话接口 | `core/crates/router/src/api/control/sessions.rs` | 迁入 `bicycle-agent` |
+| 工作区文件接口 | `core/crates/router/src/api/control/workspace.rs` | 迁入 `bicycle-agent` |
+| `AppState::conversation_context()` / `agents()` | `core/crates/router/src/state.rs` | 删除 |
+| Agent 错误映射 | `core/crates/router/src/api/errors.rs` | 迁入 `bicycle-agent` |
+| `AgentConfig` / SLM 级联配置 | `core/crates/router/src/config.rs` | 拆到 `bicycle-agent` 配置 |
+| `sessions.db` 中的 Agent 表 | `core/crates/router/migrations/app` | 新 `agent.db`，旧库只做兼容/迁移 |
+| PC 仅启动 Router | `desktop/src-tauri/src/main.rs` | PC 启动器启动 Router + Agent |
+| KB / 本地嵌入 | `core/crates/router/src/api/{v1,control}/kb.rs`、`inference/{kb,embeddings}.rs`、`local_worker.rs` | 后续拆出为独立 PC 服务/可选 Worker |
 
 ---
 
@@ -77,7 +77,7 @@
 ```text
 ┌──────────────────────────── PC 客户端进程 / 桌面端 ────────────────────────────┐
 │                                                                              │
-│  apps/desktop (Tauri + React)                                                │
+│  desktop (Tauri + React)                                                │
 │      │  router_access (endpoint + pairing token)                             │
 │      │  agent_access  (endpoint + agent token)                               │
 │      ▼                                                                       │
@@ -102,7 +102,7 @@
 ### 3.2 依赖方向约束
 
 ```text
-apps/desktop
+desktop
   ├── bicycle-router       （不依赖 bicycle-llm / Agent / KB）
   └── bicycle-agent        （依赖 bicycle-llm）
           │
@@ -120,7 +120,7 @@ apps/desktop
 
 ## 4. 模块归属
 
-### 4.1 留在 `crates/router`（`bicycle-router`）
+### 4.1 留在 `core/crates/router`（`bicycle-router`）
 
 - Worker 链路：gRPC/TLS、Hello/鉴权、配对、mDNS/UDP 发现、设备注册
 - 模型仓库：catalog/manifest、下载、同步、HTTP Range 文件服务
@@ -145,12 +145,12 @@ apps/desktop
 - 本地数据：
   - Router 自身的 `sessions.db`（仅 `/v1` 会话亲和和 `/v1/conversations`）
 
-### 4.2 新建 `crates/agent`（`bicycle-agent`）
+### 4.2 新建 `desktop/crates/agent`（`bicycle-agent`）
 
 目录建议：
 
 ```text
-crates/agent/
+desktop/crates/agent/
   Cargo.toml
   migrations/agent/        # agent.db 迁移
   src/lib.rs
@@ -175,7 +175,7 @@ crates/agent/
 - 持有 `agent.db` 与独立 `AgentConfig`
 - 只监听回环地址（默认 `127.0.0.1`）
 
-### 4.3 `crates/llm`（`bicycle-llm`）
+### 4.3 `desktop/crates/llm`（`bicycle-llm`）
 
 - 保持纯核心库 + CLI/TUI 定位：
   - Provider 客户端（OpenAI / Anthropic）
@@ -189,7 +189,7 @@ crates/agent/
 
 ### 5.1 桌面端启动流程
 
-`apps/desktop/src-tauri/src/main.rs`（或新的 PC 启动器模块）启动时：
+`desktop/src-tauri/src/main.rs`（或新的 PC 启动器模块）启动时：
 
 1. 加载 `RouterConfig`，启动 `bicycle-router` 服务。
 2. 等待/获取 Router 实际监听地址（支持 `port = 0` 动态端口）。
@@ -207,7 +207,7 @@ crates/agent/
 
 ### 5.3 前端 API 拆分
 
-`apps/desktop/src/api.ts` 按服务拆分：
+`desktop/src/api.ts` 按服务拆分：
 
 | 功能 | 目标服务 |
 |---|---|
@@ -369,7 +369,7 @@ x-bicycle-affinity: <agent_session_id>
 
 ### Phase 1：建立边界与 Agent HTTP Provider
 
-- [x] 新建 `crates/agent` 骨架（lib + bin），定义 `AgentConfig` 与 Agent 入口。
+- [x] 新建 `desktop/crates/agent` 骨架（lib + bin），定义 `AgentConfig` 与 Agent 入口。
 - [x] `bicycle-llm` 增加/验证 HTTP Provider 对接本机 Router `/v1` 的能力：
   - SSE 流式、usage、工具信封文本流
   - 取消（断开 HTTP 连接）

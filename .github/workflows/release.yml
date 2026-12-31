@@ -40,14 +40,24 @@ jobs:
           fi
           echo "校验通过：标签 ${GITHUB_REF_NAME}（${target_commit}）位于 main 分支历史中。"
 
-  test:
-    name: 代码检查与测试
+  test-core:
+    name: Core 检查与测试
     needs: verify-main
-    uses: ./.github/workflows/test.yml
+    uses: ./.github/workflows/ci-core.yml
+
+  test-android:
+    name: Android 检查与测试
+    needs: verify-main
+    uses: ./.github/workflows/ci-android.yml
+
+  test-desktop:
+    name: Desktop 检查与测试
+    needs: verify-main
+    uses: ./.github/workflows/ci-desktop.yml
 
   build:
     name: 构建全平台发布产物
-    needs: test
+    needs: [test-core, test-android, test-desktop]
     uses: ./.github/workflows/_build-release-assets.yml
     secrets: inherit
 

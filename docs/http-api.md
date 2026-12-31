@@ -1,7 +1,7 @@
 # HTTP API 与路由设计
 
 > 版本：v0.1
-> 范围：PC 路由端（`crates/router`）对外暴露的全部 HTTP 端点。
+> 范围：PC 路由端（`core/crates/router`）对外暴露的全部 HTTP 端点。
 
 ## 1. 三层鉴权
 
@@ -120,7 +120,7 @@
 - 响应为标准 `list` 形状：`data: [{object: "embedding", index, embedding}]` + `usage: {prompt_tokens, total_tokens}`。
 - worker 需要模型支持嵌入（llama.cpp 引擎按模型的 pooling 类型取序列向量，NONE 时取末 token 向量）；引擎不支持时返回结构化错误。无需会话状态， embedding 请求之间不共享 KV。
 
-协议层与路由层测试直接引入 `async-openai = "0.43.0"`（仅按需启用 types / client feature）做双向线格式校验：既验证 `async-openai` 构造的请求可被解析，也通过真实的 `async_openai::Client`（见 `crates/router/tests/openai_sdk_e2e.rs`）跑通 models、chat/completions、completions 与 embeddings 的非流式和 SSE 流式调用。
+协议层与路由层测试直接引入 `async-openai = "0.43.0"`（仅按需启用 types / client feature）做双向线格式校验：既验证 `async-openai` 构造的请求可被解析，也通过真实的 `async_openai::Client`（见 `core/crates/router/tests/openai_sdk_e2e.rs`）跑通 models、chat/completions、completions 与 embeddings 的非流式和 SSE 流式调用。
 
 ### 2.5 `/control`：桌面端控制面
 
@@ -262,7 +262,7 @@ data: {"model_id":"mock-model","phase":"done","received_bytes":128000,"total_byt
 - 工具系统提示使用路由侧通用提示词（列出工具名、描述与参数 JSON Schema，不含内置知识库 agent 的 `outline_file` 等规则）；
 - 带 `tools` 的流式请求使用路由侧增量信封解析器（`ToolEnvelopeStream`）**实时流式转发**：`final.content` 字符串逐段 JSON 反转义后作为文本增量发出，`tool` 的参数值按原始 JSON 片段增量发出，不再先聚合再回放；不带 tools 时同样逐 token 流式；
 - `response_format` 单独使用时支持 `{"type":"json_object"}` 与 `{"type":"json_schema","json_schema":{"schema":{...}}}`（JSON Schema 子集：object/array/string/number/integer/boolean/null、properties/required、items、enum、const、anyOf/oneOf），同样通过 GBNF 约束；与 `tools` 互斥；
-- **router 不执行工具**，也不会把 MCP 工具并入请求；工具调用以 `tool_calls` 交还客户端，由独立 `bicycle-llm` agent（`crates/llm`）或其他客户端执行。`auto_execute_tools` 私有扩展字段已移除（作为未知键忽略）；
+- **router 不执行工具**，也不会把 MCP 工具并入请求；工具调用以 `tool_calls` 交还客户端，由独立 `bicycle-llm` agent（`desktop/crates/llm`）或其他客户端执行。`auto_execute_tools` 私有扩展字段已移除（作为未知键忽略）；
 - Agent 档案控制面（`/control/agents`）仍然存在，供桌面端配置系统提示词与模型偏好；它已不在 router 的推理路径上；
 - `tool_choice` 为 `required` / 指定函数时，GBNF 仍会在本轮强制工具信封；路由器不会在服务端续跑工具结果；
 - `/v1/messages` 同样支持 tools 与并行调用：请求中的 `tool_use` / `tool_result` 内容块会回放给模型，回复可包含多个 `tool_use` 内容块与 `stop_reason: "tool_use"`（`tool_choice` 中的 `disable_parallel_tool_use: true` 会限制为单工具信封）；带 tools 的流式请求实时输出 `content_block_start` → 多条 `input_json_delta`（`partial_json` 片段）→ `content_block_stop`，每个工具块拥有独立的 `index`，整流以 `message_delta` → `message_stop` 收尾且不发送 `[DONE]`；
@@ -279,7 +279,7 @@ data: {"model_id":"mock-model","phase":"done","received_bytes":128000,"total_byt
 
 ### 2.9 外部上游 provider 路由与转接（`[[upstreams]]`）
 
-在配置文件中添加一个或多个 `[[upstreams]]`，router 即可把 `/v1` 请求转发给外部 OpenAI 兼容或 Anthropic 兼容服务，或在跨协议时做双向转换。上游转接实现在 `crates/router/src/inference/upstream/`（router 侧入站网关能力，不属于客户端 `bicycle-llm`）。
+在配置文件中添加一个或多个 `[[upstreams]]`，router 即可把 `/v1` 请求转发给外部 OpenAI 兼容或 Anthropic 兼容服务，或在跨协议时做双向转换。上游转接实现在 `core/crates/router/src/inference/upstream/`（router 侧入站网关能力，不属于客户端 `bicycle-llm`）。
 
 ```toml
 [[upstreams]]

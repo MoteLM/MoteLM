@@ -16,13 +16,21 @@ env:
   TZ: Asia/Shanghai
 
 jobs:
-  test:
-    name: 代码检查与测试
-    uses: ./.github/workflows/test.yml
+  test-core:
+    name: Core 检查与测试
+    uses: ./.github/workflows/ci-core.yml
+
+  test-android:
+    name: Android 检查与测试
+    uses: ./.github/workflows/ci-android.yml
+
+  test-desktop:
+    name: Desktop 检查与测试
+    uses: ./.github/workflows/ci-desktop.yml
 
   check-head:
     name: 核验 main 分支最新提交
-    needs: test
+    needs: [test-core, test-android, test-desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

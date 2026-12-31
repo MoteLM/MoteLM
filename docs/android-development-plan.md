@@ -38,7 +38,7 @@
 
 ## P2 自动化验证与 CI
 
-- [x] 提供真机冒烟脚本 `apps/android/scripts/smoke.ps1` 与检查清单 `docs/android-smoke-test.md`。
+- [x] 提供真机冒烟脚本 `android/scripts/smoke.ps1` 与检查清单 `docs/android-smoke-test.md`。
 - [x] 本地构建验证需执行完整原生构建 `:app:assembleDebug`（含 arm64 Rust `.so`）。
 - [x] 增加 `androidTest` 仪器化基础测试：MainActivity 启动冒烟、Android Keystore 配对加密回归。
 - [ ] 扩展 instrumentation 冒烟覆盖首次引导、权限授予与页面跳转。

@@ -1,0 +1,151 @@
+name: Desktop CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-desktop-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  detect:
+    name: Detect desktop changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 判断是否需要运行 Desktop CI
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "非 pull_request 事件，运行 Desktop CI。"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "${base}" HEAD)"
+          echo "${changed}"
+          if printf '%s\n' "${changed}" | grep -qE '^(desktop/|core/Cargo\.(toml|lock)|core/crates/(protocol|router)/|\.github/workflows/ci-desktop\.yml$)'; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "检测到 desktop 相关变更，运行 Desktop CI。"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "未检测到 desktop 相关变更，跳过 Desktop CI。"
+          fi
+
+  desktop:
+    name: Desktop 前端与 Rust 检查
+    needs: detect
+    if: needs.detect.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: 安装前端依赖
+        run: pnpm --dir desktop install --frozen-lockfile
+
+      - name: 构建前端
+        run: pnpm --dir desktop run build
+
+      - name: 安装系统构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存 Cargo 构建产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop -> target
+            core -> target
+
+      - name: 格式检查 (rustfmt)
+        continue-on-error: true
+        working-directory: desktop
+        run: cargo fmt --all --check
+
+      - name: 静态分析 (clippy)
+        continue-on-error: true
+        working-directory: desktop
+        run: cargo clippy --workspace --all-targets
+
+      - name: 编译检查 (cargo check)
+        working-directory: desktop
+        run: cargo check --workspace
+
+      - name: 单元测试与集成测试 (cargo test)
+        working-directory: desktop
+        run: cargo test --workspace
+
+  gate:
+    name: Desktop CI
+    needs: [detect, desktop]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 汇总 Desktop CI 结果
+        shell: bash
+        run: |
+          set -euo pipefail
+          detect="${{ needs.detect.result }}"
+          desktop="${{ needs.desktop.result }}"
+          echo "detect=${detect} desktop=${desktop}"
+          if [ "${detect}" != "success" ]; then
+            echo "::error::路径检测失败。"
+            exit 1
+          fi
+          if [ "${desktop}" = "success" ] || [ "${desktop}" = "skipped" ]; then
+            echo "Desktop CI 通过（测试作业结果：${desktop}）。"
+            exit 0
+          fi
+          echo "::error::Desktop CI 失败（测试作业结果：${desktop}）。"
+          exit 1

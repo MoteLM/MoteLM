@@ -1,0 +1,110 @@
+name: Android CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-android-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  detect:
+    name: Detect android changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 判断是否需要运行 Android CI
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "非 pull_request 事件，运行 Android CI。"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "${base}" HEAD)"
+          echo "${changed}"
+          if printf '%s\n' "${changed}" | grep -qE '^(android/|core/Cargo\.(toml|lock)|core/crates/(worker-android|worker-llama|worker-core|llama-sys|protocol)/|\.github/workflows/ci-android\.yml$)'; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "检测到 android 相关变更，运行 Android CI。"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "未检测到 android 相关变更，跳过 Android CI。"
+          fi
+
+  android:
+    name: Android 单元测试与 Kotlin 构建
+    needs: detect
+    if: needs.detect.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 安装 JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: 检查并补装 Android SDK 36
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          if [ ! -d "${ANDROID_HOME}/platforms/android-36" ]; then
+            "$SDKMANAGER" --install "platforms;android-36"
+          fi
+
+      - name: 运行 Android 单元测试与 Kotlin 构建
+        run: ./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug -PskipRust=true --stacktrace
+
+  gate:
+    name: Android CI
+    needs: [detect, android]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 汇总 Android CI 结果
+        shell: bash
+        run: |
+          set -euo pipefail
+          detect="${{ needs.detect.result }}"
+          android="${{ needs.android.result }}"
+          echo "detect=${detect} android=${android}"
+          if [ "${detect}" != "success" ]; then
+            echo "::error::路径检测失败。"
+            exit 1
+          fi
+          if [ "${android}" = "success" ] || [ "${android}" = "skipped" ]; then
+            echo "Android CI 通过（测试作业结果：${android}）。"
+            exit 0
+          fi
+          echo "::error::Android CI 失败（测试作业结果：${android}）。"
+          exit 1

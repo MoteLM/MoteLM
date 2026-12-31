@@ -1,7 +1,7 @@
 # Android App 设计（页面与交互）
 
 > 日期：2026-12-21
-> 范围：`apps/android/` Gradle 工程里的 UI 层（Kotlin + Compose）
+> 范围：`android/` Gradle 工程里的 UI 层（Kotlin + Compose）
 
 ## 1. 结构决策：单 Activity + Compose
 
@@ -57,7 +57,7 @@
 
 - 计划与优先级：[android-development-plan.md](android-development-plan.md)
 - 真机冒烟清单：[android-smoke-test.md](android-smoke-test.md)
-- 基础启动脚本：`apps/android/scripts/smoke.ps1`
+- 基础启动脚本：`android/scripts/smoke.ps1`
 
 底部菜单（Material 3 `NavigationBar`）五个入口：
 
@@ -142,7 +142,7 @@ Compose 页面 ── collectAsStateWithLifecycle() ── 自动重组
 
 ## 4. 依赖
 
-版本集中在 `apps/android/gradle/libs.versions.toml`：
+版本集中在 `android/gradle/libs.versions.toml`：
 
 | 依赖 | 用途 |
 |---|---|
@@ -160,7 +160,7 @@ Compose 页面 ── collectAsStateWithLifecycle() ── 自动重组
 ## 5. 目录
 
 ```
-apps/android/app/src/main/java/dev/bicycle/app/
+android/app/src/main/java/dev/bicycle/app/
 ├── MainActivity.kt          # 唯一的 UI Activity：setContent { BicycleRoot() }
 ├── NativeWorker.kt          # JNI 入口（包名是 Rust 符号名的一部分，不能移动）
 ├── NativeEngine.kt          # JNI 入口（:llm 进程的 llama.cpp）
@@ -223,24 +223,24 @@ apps/android/app/src/main/java/dev/bicycle/app/
 
 应用文案资源位于：
 
-- `apps/android/app/src/main/res/values/strings.xml`：默认语言（英文）
-- `apps/android/app/src/main/res/values-zh-rCN/strings.xml`：简体中文
-- `apps/android/app/src/main/res/xml/locales_config.xml`：Android 13+ 系统每应用语言列表
+- `android/app/src/main/res/values/strings.xml`：默认语言（英文）
+- `android/app/src/main/res/values-zh-rCN/strings.xml`：简体中文
+- `android/app/src/main/res/xml/locales_config.xml`：Android 13+ 系统每应用语言列表
 
 包结构规则：根包只放 UI 入口和 JNI 类；其余按功能分包，页面之间不互相
 依赖具体实现，只共享 `state/` 里的可观察状态。
 
 AIDL 契约（`ILlmService` / `ILlmCallback`）位于
-`apps/android/app/src/main/aidl/dev/bicycle/app/worker/`，与 `worker/` 包一一对应。
+`android/app/src/main/aidl/dev/bicycle/app/worker/`，与 `worker/` 包一一对应。
 
 ## 6. 构建
 
 ```powershell
 # 只编译 Kotlin/Compose（不构建 Rust .so，UI 迭代最快）
-gradlew.bat -p apps/android :app:assembleDebug -PskipRust=true
+gradlew.bat -p android :app:assembleDebug -PskipRust=true
 
 # 完整 APK（默认 arm64-v8a）
-gradlew.bat -p apps/android :app:assembleDebug
+gradlew.bat -p android :app:assembleDebug
 ```
 
 需要 JDK 17+（Android Studio 自带 JBR 即可）和 Android SDK 36。
@@ -261,4 +261,4 @@ gradlew.bat -p apps/android :app:assembleDebug
 - **Activity 约束**：`MainActivity` 与 `QrScannerActivity` 均继承 `AppCompatActivity` 并使用 AppCompat 主题，保证 Android 12 及以下也能应用每应用语言。
 - **状态文案**：`SyncTaskState.labelRes`、`RepoSourceOrigin.labelRes`、`ModelProfile.familyNoteRes`、`ModelSourceInfo.providerBadgeRes()` 返回 `@StringRes`，由 UI 按当前语言解析；持久化的同步任务错误通过 `SyncTaskStrings.from(context)` / `ModelStorage` 等在写入时本地化。
 - **新增文案流程**：同时在 `values/strings.xml` 与 `values-zh-rCN/strings.xml` 中添加同名 key（占位符与顺序保持一致），Kotlin 中通过 `R.string.<key>` 引用；避免在 `ui/` 或 `worker/` 中新增硬编码用户可见中文。
-- **暂不支持**：Rust 侧 tracing 原文与路由端返回的部分错误文本按原语言透传；桌面端（`apps/desktop/`）暂未接入多语言。
+- **暂不支持**：Rust 侧 tracing 原文与路由端返回的部分错误文本按原语言透传；桌面端（`desktop/`）暂未接入多语言。

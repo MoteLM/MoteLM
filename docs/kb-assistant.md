@@ -1,7 +1,7 @@
 # 私有知识库助手（KB Assistant）
 
 > 状态：MVP 已在路由端落地（入库 / 检索 / 带引用的回答）；工具调用、桌面 UI 与评测为下一步。
-> 相关代码：独立 crate `crates/kb`（`bicycle-kb`：chunk / store / service），路由 HTTP 适配层 `crates/router/src/api/control/kb.rs`、`crates/router/src/api/v1/kb.rs`，模型宿主桥 `crates/router/src/inference/kb.rs`，测试 `crates/router/tests/kb_e2e.rs`。
+> 相关代码：独立 crate `desktop/crates/kb`（`bicycle-kb`：chunk / store / service），路由 HTTP 适配层 `core/crates/router/src/api/control/kb.rs`、`core/crates/router/src/api/v1/kb.rs`，模型宿主桥 `core/crates/router/src/inference/kb.rs`，测试 `core/crates/router/tests/kb_e2e.rs`。
 
 ## 1. 定位
 
@@ -137,7 +137,7 @@ local_embedding = true
 
 ## 7. 工具调用与 Agent 循环
 
-> 现状：router 已不再在服务端执行工具，只把模型输出转换成 OpenAI / Anthropic 的 tool 调用；执行循环在独立的 [`bicycle-llm`](../crates/llm) crate，见 [llm-agent.md](llm-agent.md)。
+> 现状：router 已不再在服务端执行工具，只把模型输出转换成 OpenAI / Anthropic 的 tool 调用；执行循环在独立的 [`bicycle-llm`](../desktop/crates/llm) crate，见 [llm-agent.md](llm-agent.md)。
 
 工具是"助手"变成"agent"的分界线。worker 协议支持 GBNF（`GenerateRequest.grammar_gbnf`），因此可以用约束式信封表达工具调用：
 
@@ -173,9 +173,9 @@ local_embedding = true
 - 跑法：与 KB 服务 API 测试 相同的 loopback worker 夹具做冒烟，`--base-url` 指向真实路由端跑基线；报告汇总到 `target/kb-eval/report-<mode>[-<label>].{json,md}`。
 
 ```sh
-cargo test -p bicycle-router --test kb_eval -- --gate
-cargo test -p bicycle-router --test kb_eval -- --route --gate   # 走 [routing] 策略
-cargo test -p bicycle-router --test kb_eval -- \
+cd core && cargo test -p bicycle-router --test kb_eval -- --gate
+cd core && cargo test -p bicycle-router --test kb_eval -- --route --gate   # 走 [routing] 策略
+cd core && cargo test -p bicycle-router --test kb_eval -- \
   --base-url http://127.0.0.1:8443 --control-token "$TOKEN" --api-key "$KEY" \
   --chat-model qwen2.5-7b-instruct-q4_k_m --embedding-model bge-small-zh \
   --label baseline --gate
