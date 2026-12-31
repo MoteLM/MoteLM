@@ -212,8 +212,9 @@ fn local_worker_exe_name() -> &'static str {
     }
 }
 
-/// Locate `bicycle-local-worker` beside the desktop executable, or in the
-/// sibling `core/target/{debug,release}` directory used by the split workspaces.
+/// Locate `bicycle-local-worker` beside the desktop executable. Debug builds
+/// may also look in this checkout's `core/target/{debug,release}` after the
+/// workspace split; packaged release builds never walk ancestor directories.
 fn find_local_worker_exe() -> Option<PathBuf> {
     let exe_name = local_worker_exe_name();
     let current = std::env::current_exe().ok()?;
@@ -224,12 +225,23 @@ fn find_local_worker_exe() -> Option<PathBuf> {
         }
     }
 
-    let profiles: &[&str] = if cfg!(debug_assertions) {
-        &["debug", "release"]
-    } else {
-        &["release", "debug"]
-    };
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+
+    let profiles: &[&str] = &["debug", "release"];
     for ancestor in current.ancestors() {
+        let looks_like_repo = ancestor.join("core").join("Cargo.toml").is_file()
+            && ancestor.join("desktop").join("Cargo.toml").is_file()
+            && ancestor
+                .join("core")
+                .join("crates")
+                .join("local-worker")
+                .join("Cargo.toml")
+                .is_file();
+        if !looks_like_repo {
+            continue;
+        }
         for profile in profiles {
             let candidate = ancestor
                 .join("core")
@@ -240,6 +252,7 @@ fn find_local_worker_exe() -> Option<PathBuf> {
                 return Some(candidate);
             }
         }
+        break;
     }
     None
 }
